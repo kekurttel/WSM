@@ -11,6 +11,14 @@ target_include_directories(wsm-core PUBLIC
 
 target_link_libraries(wsm-core PUBLIC
     wsm-proto
-    dxgi
-    ws2_32
+    wsm-platform
 )
+
+if(WIN32)
+    target_link_libraries(wsm-core PUBLIC dxgi ws2_32)
+else()
+    target_sources(wsm-core PRIVATE src/linux/host_probe.cpp)
+    # Headers only: libvulkan.so.1 is loaded at run time, so WSM starts on a PC without it.
+    find_path(WSM_VULKAN_INCLUDE vulkan/vulkan.h REQUIRED)
+    target_include_directories(wsm-core PRIVATE "${WSM_VULKAN_INCLUDE}")
+endif()

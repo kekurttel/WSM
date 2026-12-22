@@ -17,7 +17,7 @@ bool ascii_to_qmp_key(char c, QmpKeySpec& out);
 // Builds an input-send-event QMP command from (qcode, down) pairs.
 std::string build_input_key_event_cmd(const std::vector<std::pair<std::string, bool>>& events);
 
-// Native Windows Winsock AF_UNIX QMP client for reims-ctl / QEMU unix: sockets.
+// AF_UNIX QMP client (Winsock on Windows, POSIX sockets on Linux) for reims-ctl / QEMU unix: sockets.
 // Enables headless screendump capture, input-send-event injection, and VM control
 // directly inside WSM Manager without opening a separate Reims or QEMU window.
 class QmpUnixClient {

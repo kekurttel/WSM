@@ -1,5 +1,8 @@
 #include "wsm/host_probe.hpp"
 
+#include <sstream>
+
+#ifdef _WIN32   // the Linux host's is linux/host_probe.cpp
 #include <windows.h>
 #include <WinHvPlatform.h>
 #include <dxgi1_6.h>
@@ -70,22 +73,6 @@ std::string wide_to_utf8(const wchar_t* wstr) {
     if (len <= 1) return {};
     std::string out(static_cast<size_t>(len - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), len, nullptr, nullptr);
-    return out;
-}
-
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default: out.push_back(c); break;
-        }
-    }
     return out;
 }
 
@@ -395,6 +382,29 @@ HostSystemReport probe_host_system(const std::string& wsm_root) {
     r.primary_gpu = probe_primary_gpu();
     return r;
 }
+
+} // namespace wsm::core
+#endif // _WIN32
+
+namespace wsm::core {
+
+namespace {
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+} // namespace
 
 std::string host_report_to_json(const HostSystemReport& r) {
     std::ostringstream oss;

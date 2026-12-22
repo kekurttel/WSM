@@ -1,18 +1,20 @@
 #include "wsm/vm_manager.hpp"
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
+#include "wsm/platform/socket.hpp"
+#include "wsm/platform/system.hpp"
+#ifndef _WIN32
+#include "wsm/platform/hypervisor.hpp"
+#include "wsm/platform/process.hpp"
+#endif
 
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
-#pragma comment(lib, "ws2_32.lib")
-
 namespace wsm::core {
 
+#ifdef _WIN32
 VmManager::~VmManager() {
     if (process_handle_) {
         CloseHandle(static_cast<HANDLE>(process_handle_));
@@ -23,19 +25,38 @@ VmManager::~VmManager() {
         log_file_handle_ = nullptr;
     }
 }
+#else
+namespace {
+platform::Process* child(void* handle) { return static_cast<platform::Process*>(handle); }
+} // namespace
+
+VmManager::~VmManager() { delete child(process_handle_); }   // QEMU goes on, as on Windows
+#endif
 
 std::string VmManager::build_qemu_command(const VmConfig& cfg) const {
     std::ostringstream cmd;
+    // QEMU reads "," in an option's value as the next option: a path's own comma is written twice.
+    auto opt = [](std::string path) {
+        for (size_t i = 0; (i = path.find(',', i)) != std::string::npos; i += 2) path.insert(i, 1, ',');
+        return path;
+    };
     cmd << "\"" << cfg.qemu_binary << "\" "
         << "-name \"" << cfg.name << "\" "
         << "-machine q35,memory-backend=ram,max-ram-below-4g=1G "
         << "-object memory-backend-ram,id=ram,size=" << cfg.ram_mb << "M,share=on ";
 
+#ifdef _WIN32
     if (cfg.enable_whpx) {
         cmd << "-accel whpx ";
     }
+#else
+    // Asked now, not left to QEMU's own "-accel kvm -accel tcg": macOS on TCG is many times slower,
+    // so status and logs must know which one runs. A thread per vCPU, 1 GiB of translated code.
+    const bool kvm = cfg.enable_whpx && platform::probe_hypervisor(true).ready();
+    cmd << (kvm ? "-accel kvm " : "-accel tcg,thread=multi,tb-size=1024 ");
+#endif
 
-    // Verified macOS Tahoe 26 WHPX CPU + PCI topology (matches reims-ctl slot assignments)
+    // Verified macOS Tahoe 26 CPU + PCI topology (matches reims-ctl slot assignments)
     cmd << "-m " << cfg.ram_mb << "M "
         << "-cpu Skylake-Client-noTSX-IBRS,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on,"
            "+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,check "
@@ -50,17 +71,17 @@ std::string VmManager::build_qemu_command(const VmConfig& cfg) const {
 
     cmd << "-smbios type=2 "
         << "-smbios type=17,speed=2666,memory_type=26 "
-        << "-drive if=pflash,format=raw,readonly=on,file=\"" << cfg.ovmf_code_path << "\" "
-        << "-drive if=pflash,format=raw,file=\"" << cfg.ovmf_vars_path << "\" ";
+        << "-drive if=pflash,format=raw,readonly=on,file=\"" << opt(cfg.ovmf_code_path) << "\" "
+        << "-drive if=pflash,format=raw,file=\"" << opt(cfg.ovmf_vars_path) << "\" ";
 
     // Storage on explicit PCI slot 0x2 (avoids collision with pcie-root-port at 0x1)
     cmd << "-device ich9-ahci,id=sata,addr=0x2 ";
     if (std::filesystem::exists(cfg.opencore_disk)) {
-        cmd << "-drive id=OpenCore,if=none,format=qcow2,file=\"" << cfg.opencore_disk << "\" "
+        cmd << "-drive id=OpenCore,if=none,format=qcow2,file=\"" << opt(cfg.opencore_disk) << "\" "
             << "-device ide-hd,bus=sata.2,drive=OpenCore,bootindex=1 ";
     }
     if (std::filesystem::exists(cfg.system_disk)) {
-        cmd << "-drive id=MacHDD,if=none,format=qcow2,cache.no-flush=on,file=\"" << cfg.system_disk << "\" "
+        cmd << "-drive id=MacHDD,if=none,format=qcow2,cache.no-flush=on,file=\"" << opt(cfg.system_disk) << "\" "
             << "-device ide-hd,bus=sata.3,drive=MacHDD,rotation_rate=1 ";
     }
 
@@ -71,7 +92,7 @@ std::string VmManager::build_qemu_command(const VmConfig& cfg) const {
             << "-device reims-graphics-pci,id=gfx,bus=pcie.0,addr=0x4,resolution="
             << cfg.display_width << "x" << cfg.display_height;
         if (std::filesystem::exists(cfg.reims_rom_path)) {
-            cmd << ",romfile=\"" << cfg.reims_rom_path << "\"";
+            cmd << ",romfile=\"" << opt(cfg.reims_rom_path) << "\"";
         }
         cmd << " ";
     } else {
@@ -93,13 +114,17 @@ std::string VmManager::build_qemu_command(const VmConfig& cfg) const {
         << "hostfwd=tcp:127.0.0.1:" << cfg.ssh_forward_port << "-:22 "
         << "-device virtio-net-pci,netdev=net0,addr=0x3 ";
 
-    // DirectSound + VirtIO audio on explicit PCI slot 0x7
+    // The host's sound + VirtIO audio on explicit PCI slot 0x7
+#ifdef _WIN32
     cmd << "-audiodev dsound,id=snd0 "
+#else
+    cmd << "-audiodev pipewire,id=snd0 "
+#endif
         << "-device virtio-sound-pci,id=audio,audiodev=snd0,addr=0x7,streams=1 ";
 
     // QMP control socket on localhost TCP + guest serial log
     cmd << "-qmp tcp:127.0.0.1:" << cfg.qmp_port << ",server=on,wait=off "
-        << "-serial file:\"" << cfg.log_dir << "\\" << cfg.name << "-serial.log\"";
+        << "-serial file:\"" << opt(cfg.log_dir) << platform::kPathSep << opt(cfg.name) << "-serial.log\"";
 
     return cmd.str();
 }
@@ -125,6 +150,7 @@ std::string VmManager::read_qemu_log_tail(size_t max_lines) const {
 
 bool VmManager::start(const VmConfig& cfg, std::string& err) {
     // Check live process status first so stale crashed handles don't block restart
+#ifdef _WIN32
     if (process_handle_) {
         DWORD code = 0;
         if (GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &code) && code == STILL_ACTIVE) {
@@ -139,6 +165,17 @@ bool VmManager::start(const VmConfig& cfg, std::string& err) {
         CloseHandle(static_cast<HANDLE>(log_file_handle_));
         log_file_handle_ = nullptr;
     }
+#else
+    if (process_handle_) {
+        if (child(process_handle_)->running()) {
+            err = "VM is already running (PID " + std::to_string(pid_) + ").";
+            return false;
+        }
+        delete child(process_handle_);
+        process_handle_ = nullptr;
+        pid_ = 0;
+    }
+#endif
 
     if (!std::filesystem::exists(cfg.qemu_binary)) {
         err = "QEMU binary not found: " + cfg.qemu_binary;
@@ -164,9 +201,10 @@ bool VmManager::start(const VmConfig& cfg, std::string& err) {
     }
 
     std::filesystem::create_directories(cfg.log_dir);
-    qemu_log_path_ = cfg.log_dir + "\\" + cfg.name + "-qemu.log";
+    qemu_log_path_ = cfg.log_dir + platform::kPathSep + cfg.name + "-qemu.log";
     last_cmdline_ = build_qemu_command(cfg);
 
+#ifdef _WIN32
     if (cfg.headless) {
         SetEnvironmentVariableA("REIMS_VGPU_WINDOW", "0");
     } else {
@@ -226,7 +264,7 @@ bool VmManager::start(const VmConfig& cfg, std::string& err) {
     log_file_handle_ = (hLog != INVALID_HANDLE_VALUE) ? hLog : nullptr;
     pid_ = pi.dwProcessId;
     last_exit_code_ = 0;
-    start_tick_ms_ = GetTickCount64();
+    start_tick_ms_ = platform::tick_ms();
     state_ = VmState::Starting;
     last_error_.clear();
 
@@ -243,53 +281,66 @@ bool VmManager::start(const VmConfig& cfg, std::string& err) {
         last_error_ = err;
         return false;
     }
+#else
+    platform::SpawnOptions spawn;
+    spawn.argv = platform::split_command_line(last_cmdline_);
+    spawn.env = {{"REIMS_VGPU_WINDOW", cfg.headless ? "0" : "1"}, {"REIMS_VGPU_LOG", "info"}};
+    spawn.out_file = qemu_log_path_;
+    spawn.merge_err = true;
+    // The VM outlives this program, as it does on Windows.
+    spawn.owned = false;
+    spawn.die_with_parent = false;
+    spawn.new_session = true;
+    std::string why;
+    platform::Process qemu = platform::Process::spawn(spawn, &why);
+    if (!qemu) {
+        err = "QEMU couldn't be started: " + why;
+        last_error_ = err;
+        state_ = VmState::Crashed;
+        return false;
+    }
+    process_handle_ = new platform::Process(std::move(qemu));
+    pid_ = static_cast<uint32_t>(child(process_handle_)->pid());
+    last_exit_code_ = 0;
+    start_tick_ms_ = platform::tick_ms();
+    state_ = VmState::Starting;
+    last_error_.clear();
+
+    // Wait briefly (600 ms) to catch immediate startup failures (bad args, locked disk, KVM/GPU error)
+    if (const auto code = child(process_handle_)->wait(600)) {
+        last_exit_code_ = static_cast<uint32_t>(*code);
+        state_ = VmState::Crashed;
+        const std::string tail = read_qemu_log_tail(12);
+        err = "QEMU exited immediately (code " + std::to_string(*code) + "): " + (tail.empty() ? "no stderr output" : tail);
+        last_error_ = err;
+        return false;
+    }
+#endif
 
     state_ = VmState::Booting;
     return true;
 }
 
 bool VmManager::send_qmp_command(const std::string& json_cmd, std::string& response) const {
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
-
-    SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (sock == INVALID_SOCKET) {
-        WSACleanup();
-        return false;
-    }
-
-    DWORD timeout = 1500;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(config_.qmp_port);
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-
-    if (connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        closesocket(sock);
-        WSACleanup();
-        return false;
-    }
+    const platform::Socket sock = platform::connect_loopback(config_.qmp_port, 1500);
+    if (sock == platform::kInvalidSocket) return false;
 
     char buf[4096];
-    recv(sock, buf, sizeof(buf) - 1, 0);
+    platform::recv_some(sock, buf, sizeof(buf) - 1);
 
-    const char* caps = "{\"execute\":\"qmp_capabilities\"}\n";
-    send(sock, caps, static_cast<int>(strlen(caps)), 0);
-    recv(sock, buf, sizeof(buf) - 1, 0);
+    const std::string caps = "{\"execute\":\"qmp_capabilities\"}\n";
+    platform::send_all(sock, caps.data(), caps.size());
+    platform::recv_some(sock, buf, sizeof(buf) - 1);
 
-    std::string payload = json_cmd + "\n";
-    send(sock, payload.c_str(), static_cast<int>(payload.size()), 0);
-    int n = recv(sock, buf, sizeof(buf) - 1, 0);
+    const std::string payload = json_cmd + "\n";
+    platform::send_all(sock, payload.data(), payload.size());
+    const long n = platform::recv_some(sock, buf, sizeof(buf) - 1);
     if (n > 0) {
         buf[n] = '\0';
         response = buf;
     }
 
-    closesocket(sock);
-    WSACleanup();
+    platform::close_socket(sock);
     return n > 0;
 }
 
@@ -299,6 +350,7 @@ bool VmManager::stop_graceful(uint32_t timeout_ms) {
     std::string resp;
     send_qmp_command("{\"execute\":\"system_powerdown\"}", resp);
 
+#ifdef _WIN32
     DWORD wait = WaitForSingleObject(static_cast<HANDLE>(process_handle_), timeout_ms);
     if (wait == WAIT_OBJECT_0) {
         CloseHandle(static_cast<HANDLE>(process_handle_));
@@ -311,6 +363,15 @@ bool VmManager::stop_graceful(uint32_t timeout_ms) {
         state_ = VmState::Stopped;
         return true;
     }
+#else
+    if (child(process_handle_)->wait(timeout_ms)) {
+        delete child(process_handle_);
+        process_handle_ = nullptr;
+        pid_ = 0;
+        state_ = VmState::Stopped;
+        return true;
+    }
+#endif
     return force_terminate();
 }
 
@@ -319,6 +380,7 @@ bool VmManager::force_terminate() {
         state_ = VmState::Stopped;
         return true;
     }
+#ifdef _WIN32
     TerminateProcess(static_cast<HANDLE>(process_handle_), 1);
     WaitForSingleObject(static_cast<HANDLE>(process_handle_), 3000);
     CloseHandle(static_cast<HANDLE>(process_handle_));
@@ -327,6 +389,12 @@ bool VmManager::force_terminate() {
         CloseHandle(static_cast<HANDLE>(log_file_handle_));
         log_file_handle_ = nullptr;
     }
+#else
+    child(process_handle_)->kill();
+    child(process_handle_)->wait(3000);
+    delete child(process_handle_);
+    process_handle_ = nullptr;
+#endif
     pid_ = 0;
     state_ = VmState::Stopped;
     return true;
@@ -368,8 +436,15 @@ VmStatus VmManager::status(bool guest_agent_connected) const {
         return st;
     }
 
+#ifdef _WIN32
     DWORD code = 0;
-    if (GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &code) && code != STILL_ACTIVE) {
+    const bool ended = GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &code) && code != STILL_ACTIVE;
+#else
+    const auto exited = child(process_handle_)->wait(0);
+    const bool ended = exited.has_value();
+    const uint32_t code = static_cast<uint32_t>(exited.value_or(0));
+#endif
+    if (ended) {
         st.last_exit_code = code;
         st.state = (code == 0) ? VmState::Stopped : VmState::Crashed;
         if (code != 0 && st.last_error.empty()) {
@@ -378,7 +453,7 @@ VmStatus VmManager::status(bool guest_agent_connected) const {
                             (tail.empty() ? "" : ": " + tail);
         }
     } else {
-        st.uptime_ms = GetTickCount64() - start_tick_ms_;
+        st.uptime_ms = platform::tick_ms() - start_tick_ms_;
         std::string resp;
         st.qmp_reachable = send_qmp_command("{\"execute\":\"query-status\"}", resp);
         if (guest_agent_connected) {

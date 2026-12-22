@@ -20,14 +20,14 @@ enum class VmState {
 
 struct VmConfig {
     std::string name = "wsm-default";
-    std::string qemu_binary = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\qemu\\current\\bin\\qemu-system-x86_64.exe";
-    std::string ovmf_code_path = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\vms\\wsm-default\\OVMF_CODE.fd";
-    std::string ovmf_vars_path = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\vms\\wsm-default\\OVMF_VARS.fd";
-    std::string opencore_disk = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\vms\\wsm-default\\opencore.qcow2";
-    std::string system_disk = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\vms\\wsm-default\\disk.qcow2";
-    std::string reims_rom_path = wsm::core::resolve_wsm_root() + "\\runtime\\reims-ctl\\prebuilt\\ReimsGraphics-4da5fbb5f7090a4f.rom";
-    std::string shared_dir = wsm::core::resolve_wsm_root() + "\\fs";
-    std::string log_dir = wsm::core::resolve_wsm_root() + "\\logs";
+    std::string qemu_binary = wsm::core::runtime_qemu(wsm::core::resolve_wsm_root());
+    std::string ovmf_code_path = wsm::core::resolve_wsm_root() + np("\\runtime\\reims-ctl\\vms\\wsm-default\\OVMF_CODE.fd");
+    std::string ovmf_vars_path = wsm::core::resolve_wsm_root() + np("\\runtime\\reims-ctl\\vms\\wsm-default\\OVMF_VARS.fd");
+    std::string opencore_disk = wsm::core::resolve_wsm_root() + np("\\runtime\\reims-ctl\\vms\\wsm-default\\opencore.qcow2");
+    std::string system_disk = wsm::core::resolve_wsm_root() + np("\\runtime\\reims-ctl\\vms\\wsm-default\\disk.qcow2");
+    std::string reims_rom_path = wsm::core::resolve_wsm_root() + np("\\runtime\\reims-ctl\\prebuilt\\ReimsGraphics-4da5fbb5f7090a4f.rom");
+    std::string shared_dir = wsm::core::resolve_wsm_root() + np("\\fs");
+    std::string log_dir = wsm::core::resolve_wsm_root() + np("\\logs");
 
     uint32_t vcpus = 6;
     uint32_t ram_mb = 5120;
@@ -35,6 +35,7 @@ struct VmConfig {
     uint32_t display_height = 1080;
     bool headless = true; // REIMS_VGPU_WINDOW=0 for rootless mode
     bool enable_reims_vgpu = true;
+    // Hardware virtualization: WHPX on Windows, KVM on Linux (TCG where /dev/kvm can't be used).
     bool enable_whpx = true;
 
     uint16_t qmp_port = 4444;

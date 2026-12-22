@@ -1,8 +1,7 @@
 #include "wsm/event_log.hpp"
 
-#include <windows.h>
-
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -11,6 +10,7 @@ namespace wsm::core {
 namespace fs = std::filesystem;
 
 namespace {
+fs::path utf8_path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 std::mutex& log_mutex() { static std::mutex m; return m; }
 
 std::string trimmed(std::string s) {
@@ -31,10 +31,10 @@ void rotate(const fs::path& path, uint64_t max_bytes) {
 
 void write(const std::string& root, const std::string& file, const std::string& lines, uint64_t max_bytes) {
     try {
-        const fs::path dir = fs::u8path(root) / "logs";
+        const fs::path dir = utf8_path(root) / "logs";
         std::error_code ec;
         fs::create_directories(dir, ec);
-        const fs::path path = dir / fs::u8path(file);
+        const fs::path path = dir / utf8_path(file);
         std::lock_guard<std::mutex> l(log_mutex());
         rotate(path, max_bytes);
         std::ofstream out(path, std::ios::binary | std::ios::app);
@@ -53,10 +53,15 @@ const char* level_name(LogLevel level) {
 } // namespace
 
 std::string log_timestamp() {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
+    const std::time_t now = std::time(nullptr);
+    std::tm t{};
+#ifdef _WIN32
+    localtime_s(&t, &now);
+#else
+    localtime_r(&now, &t);
+#endif
     char ts[32];
-    snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &t);
     return ts;
 }
 
@@ -113,11 +118,11 @@ std::string last_text_line(const std::string& output, size_t max_chars) {
 void keep_previous_run_logs(const std::string& root, const std::string& vm_dir) {
     try {
         std::error_code ec;
-        const fs::path logs = fs::u8path(root) / "logs";
+        const fs::path logs = utf8_path(root) / "logs";
         fs::create_directories(logs, ec);
         const std::pair<const char*, const char*> files[] = {{"qemu.log", "qemu-previous.log"}, {"serial.log", "serial-previous.log"}};
         for (const auto& [from, to] : files) {
-            const fs::path source = fs::u8path(vm_dir) / "logs" / from;
+            const fs::path source = utf8_path(vm_dir) / "logs" / from;
             if (fs::file_size(source, ec) == 0 || ec) continue;
             fs::copy_file(source, logs / to, fs::copy_options::overwrite_existing, ec);
         }

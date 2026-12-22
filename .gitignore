@@ -81,3 +81,6 @@ runtime/config/auto-update
 runtime/config/ui-scale
 runtime/config/idle-shutdown
 runtime/config/installer-path.txt
+
+# The Linux host keeps the whole runtime here when run from a checkout: disks, keys, passwords.
+/runtime/
