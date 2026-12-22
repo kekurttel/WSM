@@ -87,6 +87,8 @@ HttpResult https_get_trusting(const std::string& url, const std::vector<std::str
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, list);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
+    // Text comes compressed where the server can; a file is kept as it is, for its checksum.
+    if (to_file.empty()) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);     // a server that stops sending, not a slow line
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, detail);

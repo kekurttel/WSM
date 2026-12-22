@@ -108,13 +108,37 @@ IntelBuild intel_build_of_cask(const std::string& json, const std::string& app_n
     return b;
 }
 
+IntelBuild intel_build_in_catalogue(const std::string& json, const std::string& app_name) {
+    IntelBuild best;
+    best.error = "no Intel version of it was found";
+    const std::string file = "\"" + app_name + ".app\"";
+    size_t hit = json.find(file), at = json.find('{');
+    while (hit != std::string::npos && at != std::string::npos) {
+        const size_t end = end_of(json, at);
+        if (end == std::string::npos) break;
+        if (hit < end) {
+            if (hit > at) {
+                const IntelBuild b = intel_build_of_cask(json.substr(at, end - at + 1), app_name);
+                if (!b.url.empty()) return b;
+            }
+            hit = json.find(file, end);
+        }
+        at = json.find('{', end + 1);
+    }
+    return best;
+}
+
 IntelBuild find_intel_build(const std::string& app_name) {
     IntelBuild none;
     const std::string token = cask_token(app_name);
-    if (token.empty()) { none.error = "no Intel version of it was found"; return none; }
-    const auto r = platform::https_get("https://formulae.brew.sh/api/cask/" + token + ".json", {}, {}, 4u << 20);
-    if (r.ok) return intel_build_of_cask(r.body, app_name);
-    none.error = r.status == 404 ? "no Intel version of it was found" : "the search for an Intel version failed (check the internet connection)";
+    if (!token.empty()) {
+        const auto r = platform::https_get("https://formulae.brew.sh/api/cask/" + token + ".json", {}, {}, 4u << 20);
+        if (r.ok)
+            if (IntelBuild b = intel_build_of_cask(r.body, app_name); !b.url.empty()) return b;
+    }
+    const auto all = platform::https_get("https://formulae.brew.sh/api/cask.json", {}, {}, 128u << 20);   // 2 MB as sent
+    if (all.ok) return intel_build_in_catalogue(all.body, app_name);
+    none.error = "the search for an Intel version failed (check the internet connection)";
     return none;
 }
 

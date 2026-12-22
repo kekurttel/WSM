@@ -418,7 +418,26 @@ void AppInstaller::run(uint64_t job, std::string path, bool open_after, bool bui
                 if (build.url.empty()) no_build = build.error;
                 else {
                     set(20, "Downloading the Intel version of " + app);
-                    file = download_intel_build(build, fs::path(root_) / "cache" / "downloads", no_build);
+                    const fs::path folder = fs::path(root_) / "cache" / "downloads";
+                    // What came so far: minutes at one percentage looked like a hang.
+                    std::atomic<bool> done{false};
+                    std::thread shown([&] {
+                        while (!done.load()) {
+                            wsm::platform::sleep_ms(500);
+                            uint64_t bytes = 0;
+                            std::error_code walk;
+                            for (const auto& e : fs::directory_iterator(folder, walk)) {
+                                std::error_code size_ec;
+                                const auto n = e.file_size(size_ec);
+                                if (!size_ec) bytes += n;
+                            }
+                            if (bytes >= 1000000 && !done.load())
+                                set(20, "Downloading the Intel version of " + app + " (" + std::to_string(bytes / 1000000) + " MB)");
+                        }
+                    });
+                    file = download_intel_build(build, folder, no_build);
+                    done.store(true);
+                    shown.join();
                 }
             }
             if (!file.empty()) {

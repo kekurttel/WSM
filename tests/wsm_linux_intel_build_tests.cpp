@@ -23,5 +23,10 @@ int main() {
     CHECK(intel_build_of_cask(R"({"caveats":"\"url\":\"https://evil.example/x.dmg\"","artifacts":[{"app":["X.app"]}]})", "X").url.empty());
     for (const char* bad : {"", "{", "[]", "{\"artifacts\":", "{\"artifacts\":[{\"app\":[\"X.app\"]}],\"variations\":{\"tahoe\":"})
         CHECK(intel_build_of_cask(bad, "X").url.empty());
+    // The whole catalogue, by the app's file name.
+    const std::string list = R"([{"token":"a","url":"https://a.example/a.dmg","artifacts":[{"app":["A.app"]}]},{"token":"x-beta","url":"https://a.example/arm64.dmg","artifacts":[{"app":["X.app"]}]},)"
+                             R"({"token":"x-desktop","url":"https://a.example/x-arm64.dmg","artifacts":[{"app":["X.app"]}],"variations":{"tahoe":{"url":"https://a.example/x-x64.dmg"}}}])";
+    CHECK(intel_build_in_catalogue(list, "X").url == "https://a.example/x-x64.dmg" && intel_build_in_catalogue(list, "A").url == "https://a.example/a.dmg");
+    CHECK(intel_build_in_catalogue(list, "B").url.empty() && intel_build_in_catalogue("[{", "X").url.empty());
     std::cout << "ok\n";
 }

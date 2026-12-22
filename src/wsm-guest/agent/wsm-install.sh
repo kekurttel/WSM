@@ -26,6 +26,17 @@ typeset -a installed
 #  - the bundle came from Windows as a folder and lost its executable bits,
 #  - its code signature no longer matched (patched or partially copied apps are killed at launch),
 #  - it contains only Apple-silicon code, which this Intel runtime can't run.
+# Only Apple-silicon code, which macOS before 27 can't run on an Intel processor.
+arm_only() {
+    local plist="$1/Contents/Info.plist" exe archs
+    (( ${$(sw_vers -productVersion)%%.*} < 27 )) || return 1
+    exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null)
+    [[ -n "$exe" && -f "$1/Contents/MacOS/$exe" ]] || return 1
+    archs=$(file -b "$1/Contents/MacOS/$exe" 2>/dev/null | grep -oE 'x86_64|arm64e?' | sort -u | tr '\n' ' ')
+    [[ -n "$archs" && "$archs" != *x86_64* ]] || return 1
+    echo "ERROR ${1:t:r} is built only for Apple silicon Macs ($archs) and can't run in WSM; download its Intel or Universal version" >&2
+}
+
 fixup_app() {
     local a="$1" plist="$1/Contents/Info.plist" exe bin archs
     [[ -f "$plist" ]] || return 0
@@ -157,7 +168,10 @@ stage "Finishing"
 typeset -a runnable
 for a in ${(u)installed}; do
     if [[ "$f" != --builtin ]]; then
+        # A copy that can't open isn't left behind: it was later listed as an app of this Mac.
+        if arm_only "$a"; then [[ "$a" == /Applications/*.app ]] && sudo rm -rf "$a"; continue; fi
         fixup_app "$a" || continue
+    elif arm_only "$a"; then continue
     fi
     runnable+=("$a")
 done
