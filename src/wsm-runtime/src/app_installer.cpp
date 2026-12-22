@@ -1,4 +1,7 @@
 #include "wsm/app_installer.hpp"
+#ifndef _WIN32
+#include "wsm/intel_build.hpp"
+#endif
 #include "wsm/guest_app_path.hpp"
 #include "wsm/shell_integration.hpp"
 #include "wsm/platform/system.hpp"
@@ -206,7 +209,7 @@ uint64_t AppInstaller::start(const std::string& raw, bool open_after) {
         st_.opens = open_after;
     }
     if (worker_.joinable()) worker_.join();
-    worker_ = std::thread(&AppInstaller::run, this, job, path, open_after, false);
+    worker_ = std::thread(&AppInstaller::run, this, job, path, open_after, false, false);
     return job;
 }
 
@@ -223,7 +226,7 @@ uint64_t AppInstaller::start_builtin(const std::string& a, bool open_after) {
         st_.opens = open_after;
     }
     if (worker_.joinable()) worker_.join();
-    worker_ = std::thread(&AppInstaller::run, this, job, a, open_after, true);
+    worker_ = std::thread(&AppInstaller::run, this, job, a, open_after, true, false);
     return job;
 }
 
@@ -259,8 +262,10 @@ void AppInstaller::fail(const std::string& error) {
     st_.error = error;
 }
 
-void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin) {
-    struct Release { std::atomic<bool>& b; ~Release() { b.store(false); } } release{busy_};
+void AppInstaller::run(uint64_t job, std::string path, bool open_after, bool builtin, bool intel) {
+    // The second try runs inside the first one, which stays busy until both are done.
+    struct Release { std::atomic<bool>& b; bool mine; ~Release() { if (mine) b.store(false); } } release{busy_, !intel};
+    (void)job;
     std::error_code ec;
     fs::path source;
     if (!builtin) {
@@ -389,7 +394,8 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         nullptr, 120 * 60 * 1000,   // Xcode: unpacking a .xip and its first-launch setup
         [&](const std::string& line) {
             if (line.rfind("STAGE ", 0) == 0) set(60, line.substr(6));
-            else if (line.rfind("ERROR ", 0) == 0) last_error = line.substr(6);
+            // "... is built only for Apple silicon" says why; the script's closing line only that it failed.
+            else if (line.rfind("ERROR ", 0) == 0 && last_error.find("Apple silicon") == std::string::npos) last_error = line.substr(6);
             else if (line.rfind("APP ", 0) == 0) {
                 auto f = split(line.substr(4), '\t');
                 if (f.size() >= 5 && safe_bundle_id(f[0])) found.push_back({f[0], f[1], f[2], f[3], f[4]});
@@ -397,6 +403,33 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         });
     if (rc != 0 || found.empty()) {
         std::string why = last_error.empty() ? "the installer stopped unexpectedly" : last_error;
+#ifndef _WIN32
+        // An app for Apple silicon alone: this is an Intel Mac, so its maker's Intel build is
+        // looked up in Homebrew's catalogue, downloaded from the maker and installed instead.
+        const auto only = last_error.find(" is built only for Apple silicon");
+        if (!builtin && only != std::string::npos) {
+            const std::string app = last_error.substr(0, only);
+            std::string no_build;
+            fs::path file;
+            if (intel) no_build = "the version offered for Intel Macs is for Apple silicon as well";
+            else {
+                set(15, "Looking for the Intel version of " + app);
+                IntelBuild build = find_intel_build(app);
+                if (build.url.empty()) no_build = build.error;
+                else {
+                    set(20, "Downloading the Intel version of " + app);
+                    file = download_intel_build(build, fs::path(root_) / "cache" / "downloads", no_build);
+                }
+            }
+            if (!file.empty()) {
+                run(job, file.string(), open_after, false, true);
+                fs::remove(file, ec);
+                return;
+            }
+            fail(app + " is built only for Apple silicon Macs, and " + no_build + ".");
+            return;
+        }
+#endif
         fail(std::string(builtin ? "Couldn't add " : "Couldn't install ") +
              (builtin ? guest_app_name(path) : utf8_stem(path)) + ": " + why + ".");
         return;

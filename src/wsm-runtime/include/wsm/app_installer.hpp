@@ -51,7 +51,8 @@ public:
     std::string status_json() const;
 
 private:
-    void run(uint64_t job, std::string path, bool open_after, bool builtin);
+    // `intel` = the second try, with the Intel build of an app that came for Apple silicon only.
+    void run(uint64_t job, std::string path, bool open_after, bool builtin, bool intel = false);
     void set(int percent, const std::string& stage);
     void fail(const std::string& error);
 

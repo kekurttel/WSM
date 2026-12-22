@@ -8,6 +8,7 @@
 #   scripts/mac.sh stop             macOS'u düzgün kapatır, sonra WSM servisini durdurur
 #   scripts/mac.sh status           ne çalışıyor
 #   scripts/mac.sh ui               uygulama kütüphanesini açar
+#   scripts/mac.sh install <dosya ya da ad>  DMG/PKG/ZIP kurar; adla da olur: install "Visual Studio Code"
 #   scripts/mac.sh files            Mac'in dosyalarını ~/Mac klasöründe gösterir (files off: kaldırır)
 #   scripts/mac.sh vnc              macOS ekranını bu bilgisayarda VNC ile açar
 #   scripts/mac.sh vnc-lan on|off   telefondan/başka bilgisayardan ŞİFRESİZ VNC (şifreyle: vnc-lan on sifreli)
@@ -144,6 +145,21 @@ case "${1:-}" in
   ui)
     start_service || exit 1
     if [[ -x $BIN/WsmManager ]]; then setsid nohup "$BIN/WsmManager" >/dev/null 2>&1 </dev/null & else xdg-open "$API/"; fi ;;
+  install)
+    [[ -n ${2:-} ]] || { say "Kullanım: $0 install <dosya.dmg | uygulama adı>" >&2; exit 2; }
+    vm_pid >/dev/null || { say "macOS kapalı. Önce: $0 start" >&2; exit 1; }
+    if [[ -e $2 ]]; then exec "$BIN/wsm" install "$(readlink -f "$2")"; fi
+    command -v jq >/dev/null || { say "jq gerekli" >&2; exit 1; }
+    # Homebrew'un açık kataloğu: Intel dosyasının geliştiricideki adresi ve özeti.
+    token="$(tr 'A-Z _' 'a-z--' <<<"$2" | tr -cd 'a-z0-9-')"
+    entry="$(curl -fsS -m 20 "https://formulae.brew.sh/api/cask/$token.json" 2>/dev/null)" || { say "\"$2\" katalogda yok. Adına bak: https://formulae.brew.sh/cask/" >&2; exit 1; }
+    url="$(jq -r '.variations.tahoe.url // .url' <<<"$entry")"; sum="$(jq -r '.variations.tahoe.sha256 // .sha256' <<<"$entry")"
+    [[ $url == https://* && ! $url =~ arm64|aarch64 ]] || { say "\"$2\" için Intel sürümü yok." >&2; exit 1; }
+    file="$WSM_ROOT/cache/downloads/$token-$(basename "${url%%[?#]*}")"; mkdir -p "$(dirname "$file")"
+    say "$(jq -r '.name[0] + " " + .version' <<<"$entry") indiriliyor (yarıda kalırsa aynı komut sürdürür)..."
+    curl -fL -# -C - -o "$file" "$url" || exit 1
+    [[ $sum == no_check ]] || sha256sum -c --status <<<"$sum  $file" || { rm -f -- "$file"; say "İndirilen dosya katalogdakiyle aynı değil, silindi." >&2; exit 1; }
+    "$BIN/wsm" install "$file" && rm -f -- "$file" ;;
   files)
     if [[ ${2:-} == off ]]; then files_off; say "$MACDIR kaldırıldı."; exit 0; fi
     vm_pid >/dev/null || { say "macOS kapalı. Önce: $0 start" >&2; exit 1; }

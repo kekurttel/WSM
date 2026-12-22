@@ -2305,7 +2305,29 @@ int main() {
                 if (f.is_absolute() && std::filesystem::exists(f, drop_ec) && files.size() < 200) files.push_back(std::move(f));
             }
             const bool ok = !files.empty() && streamer.watching();
-            if (ok) streamer.drop_on_desktop(std::move(files));
+#ifndef _WIN32
+            // One disk image or package is an app to install, as in the app library; the result
+            // comes as a notification, since the library may not be open.
+            std::string ext = files.empty() ? std::string() : files.front().extension().string();
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ok && files.size() == 1 && (ext == ".dmg" || ext == ".pkg" || ext == ".mpkg" || ext == ".xip")) {
+                if (const uint64_t job = installer.start(files.front().string(), true)) {
+                    files.clear();
+                    std::thread([&installer, job] {
+                        wsm::platform::notify("WSM", "Installing " + installer.status().file + " in macOS…");
+                        for (;;) {
+                            sleep_ms(1000);
+                            const auto st = installer.status();
+                            if (st.job != job) return;
+                            if (st.running) continue;
+                            wsm::platform::notify("WSM", st.ok ? st.stage : st.error);
+                            return;
+                        }
+                    }).detach();
+                }
+            }
+#endif
+            if (ok && !files.empty()) streamer.drop_on_desktop(std::move(files));
             resp = ok ? http_response(200, "OK", "{\"ok\":true}")
                       : http_response(409, "Conflict", "{\"ok\":false,\"error\":\"macOS isn't ready, or there is no such file.\"}");
         } else if (method == "GET" && path == "/api/settings/start-menu-folder") {

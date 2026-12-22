@@ -18,11 +18,12 @@ It is a Linux port of [mxhm11cr/WSM](https://github.com/mxhm11cr/WSM), which doe
 - **App windows:** every Mac app gets a window of its own, with its icon, title bar, menus and popovers. They tile, float and go full screen like any other window.
 - **GPU desktop:** all of macOS in one window or full screen, presented by your GPU at your monitor's refresh rate.
 - **Metal on Vulkan:** macOS sees your graphics card through [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and reports Metal 3.
+- **Mac installers just work:** drop a `.dmg` or `.pkg` on the Mac, or open it in the app library. If the app is for Apple silicon only, WSM looks up its Intel version in Homebrew's catalogue, downloads it from the maker and installs that instead.
 - **Unattended setup:** choose the installer image and wait. WSM prepares the disk, installs macOS and creates the account.
 - **Shared clipboard**, both ways.
 - **Your files in macOS:** your home folder is at `~/Linux`. SSH and GnuPG keys, keyrings and WSM's own folder are left out.
 - **macOS's files in Linux:** `mac.sh files` shows the Mac's home folder at `~/Mac`.
-- **Drag and drop:** drop files on the Mac's window; they arrive in `~/FromLinux`, and disk images open.
+- **Drag and drop:** drop files on the Mac's window; they arrive in `~/FromLinux`, and apps are installed.
 - **Sound** through PipeWire.
 - **Touchpad:** two-finger scrolling, and pinch to zoom.
 - **Restore points:** keep macOS as it is now and go back to it later.
@@ -139,6 +140,7 @@ Or run `build/main/bin/WsmManager` and follow the pages. When setup is finished,
 | `scripts/mac.sh apps com.apple.Safari` | A Mac app in a window of its own |
 | `scripts/mac.sh stop` | Shuts macOS down properly, then WSM |
 | `scripts/mac.sh ui` | The app library and settings |
+| `scripts/mac.sh install <file or name>` | Installs a `.dmg`, `.pkg` or `.zip`, or an app by name: `install spotify` |
 | `scripts/mac.sh files` | The Mac's home folder at `~/Mac` (needs rclone); `files off` removes it |
 | `scripts/mac.sh vnc` | The Mac's screen over VNC, on this PC |
 | `scripts/mac.sh vnc-lan on sifreli` | VNC for other devices, with a password |
@@ -182,7 +184,7 @@ In app windows, input reached the screen in 23 ms in one measurement. The 26 aut
 
 **Is this a real Mac?** No. It is macOS in a virtual machine. Services that check the hardware, such as iMessage or FaceTime, may refuse to work.
 
-**An app says it isn't supported on this Mac.** This is an Intel Mac. Apps made for Apple silicon only can't run; look for an Intel or Universal download.
+**An app says it isn't supported on this Mac.** This is an Intel Mac. WSM fetches the Intel version by itself where the maker offers one. Apps that exist for Apple silicon only can't run here.
 
 **Desktop, Documents and Downloads are missing in `~/Mac`.** macOS protects them. In the Mac, open System Settings > General > Sharing, click ⓘ next to Remote Login and turn on **Allow full disk access for remote users**.
 
