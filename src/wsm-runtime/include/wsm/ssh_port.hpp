@@ -55,6 +55,11 @@ inline int runtime_ssh_port(const std::string& root, const std::string& vm = "ws
 inline bool tcp_port_free(int port) {
     const auto s = wsm::platform::open_socket(AF_INET);
     if (s == wsm::platform::kInvalidSocket) return false;
+    // As QEMU binds it: without this the closed connections of a runtime that just stopped
+    // (TIME_WAIT) made its own port look taken, and a quick restart moved SSH to another one. A
+    // program that listens there still refuses the bind.
+    const int on = 1;
+    ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(static_cast<uint16_t>(port));
