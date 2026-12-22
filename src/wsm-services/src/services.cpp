@@ -1,5 +1,9 @@
 #include "wsm/services.hpp"
 
+#include <algorithm>
+#include <filesystem>
+
+#ifdef _WIN32   // the Linux clipboard and audio bridges: src/linux/
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -8,15 +12,16 @@
 
 #include <atomic>
 #include <cstring>
-#include <filesystem>
 #include <mutex>
 #include <thread>
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
+#endif
 
 namespace wsm::services {
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -282,10 +287,34 @@ bool WasapiAudioBridge::write_float_pcm(const float* interleaved_samples, uint32
 
 std::string WasapiAudioBridge::device_name() const { return impl_->device_name; }
 bool WasapiAudioBridge::is_initialized() const noexcept { return impl_->initialized; }
+#endif // _WIN32
 
 // ============================================================================
 // SharedFolderManager
 // ============================================================================
+namespace {
+// "/a/b" holds "/a/b/c" but not "/a/bc": whole components are compared, never the text.
+bool is_inside(const std::filesystem::path& base, const std::filesystem::path& p) {
+    auto b = base.begin(), bend = base.end();
+    if (bend != b && std::prev(bend)->empty()) --bend;   // "/a/b/" ends with an empty component
+    return std::mismatch(b, bend, p.begin(), p.end()).first == bend;
+}
+
+#ifndef _WIN32
+// The whole system, a folder of the system's own, or (under /var and /run) anything but the places
+// where people keep files.
+bool is_system_folder(const std::filesystem::path& p) {
+    if (p == p.root_path()) return true;
+    for (const char* ok : {"/run/media", "/var/home", "/var/mnt", "/var/tmp"})
+        if (is_inside(ok, p) && !is_inside(p, ok)) return false;   // inside it, not the folder itself
+    for (const char* dir : {"/bin", "/boot", "/dev", "/efi", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root", "/run",
+                            "/sbin", "/sys", "/usr", "/var"})
+        if (is_inside(dir, p)) return true;
+    return false;
+}
+#endif
+} // namespace
+
 bool SharedFolderManager::add_mapping(const SharedFolderMapping& mapping, std::string& err) {
     if (mapping.id.empty() || mapping.host_path.empty()) {
         err = "Mapping id and host_path are required.";
@@ -299,10 +328,18 @@ bool SharedFolderManager::add_mapping(const SharedFolderMapping& mapping, std::s
     }
     // Security rule: never allow mapping the entire system drive root
     std::string s = canon.string();
+#ifdef _WIN32
     if (s == "C:\\" || s == "c:\\") {
         err = "Mapping the entire C:\\ system drive is disallowed by WSM security policy.";
         return false;
     }
+#else
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    if (is_system_folder(s)) {
+        err = "Mapping the system folder " + s + " is disallowed by WSM security policy.";
+        return false;
+    }
+#endif
     for (const auto& m : mappings_) {
         if (m.id == mapping.id) {
             err = "Duplicate mapping id: " + mapping.id;
@@ -337,10 +374,8 @@ bool SharedFolderManager::resolve_safe_host_path(const std::string& mapping_id,
         if (ec) return false;
         auto combined = std::filesystem::weakly_canonical(base / rel_path, ec);
         if (ec) return false;
-        std::string b = base.string();
-        std::string c = combined.string();
-        if (c.size() >= b.size() && c.compare(0, b.size(), b) == 0) {
-            out_path = c;
+        if (is_inside(base, combined)) {
+            out_path = combined.string();
             return true;
         }
         return false; // Path traversal blocked

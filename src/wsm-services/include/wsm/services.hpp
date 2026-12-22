@@ -7,7 +7,8 @@
 
 namespace wsm::services {
 
-// Bidirectional Windows Clipboard Bridge
+// Bidirectional bridge to the desktop's clipboard. On Linux it's platform/clipboard.hpp's Wayland
+// or X11 clipboard; the text WSM itself put there is never reported back.
 class ClipboardBridge {
 public:
     ClipboardBridge();
@@ -25,7 +26,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Low-Latency WASAPI Audio Output Bridge (CoreAudio PCM -> Windows WASAPI)
+// Low-Latency WASAPI Audio Output Bridge (CoreAudio PCM -> Windows WASAPI). On Linux the same class
+// plays through PipeWire (platform/audio.hpp).
 class WasapiAudioBridge {
 public:
     WasapiAudioBridge();
@@ -41,6 +43,8 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+using AudioBridge = WasapiAudioBridge;
 
 // Shared Folder Security & Mapping Manager
 struct SharedFolderMapping {
