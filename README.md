@@ -134,6 +134,49 @@ WSM installs no Windows service, scheduled task or driver, and writes only to yo
 
 If you kept the runtime, it stays in the WSM folder (`%LOCALAPPDATA%\Programs\WSM` by default): `runtime` holds macOS and its settings, `cache` the downloads and tools. If you moved the runtime with **Choose storage location**, its disk and installer are in the folder named in `runtime\config\storage-path.txt`. Delete those folders to remove everything.
 
+## Linux
+
+The Linux host is new. macOS 26.7.3 has been installed and used with it on **one PC so far** (CachyOS, kernel 7.3, Hyprland, Intel i5-12450HX, NVIDIA RTX 4050 Laptop): unattended setup, app windows, keyboard and mouse, clipboard text, sound, the shared folder, and the full-screen GPU desktop. AMD and Intel GPUs, KDE, GNOME, X11 and USB devices are untested, and the Windows build has not been compiled since the port. Details are in [docs/LINUX.md](docs/LINUX.md).
+
+WSM ships no macOS and doesn't download it on Linux. You supply a macOS offline installer image, and Apple's software licence applies to it: check that your use and your hardware are covered.
+
+### Requirements
+
+- x86-64 PC with virtualization enabled, Linux kernel 7.2 or newer, `/dev/kvm` (your user in the `kvm` group) and `/dev/udmabuf`.
+- A Wayland session, or X11/XWayland; a Vulkan-capable GPU; GTK 4, WebKitGTK 6, PipeWire.
+- About 60 GB free during setup.
+
+### Install
+
+Build a package from the checkout (none are published yet):
+
+- Arch and CachyOS: `cd packaging/linux && makepkg -si`
+- Debian family: after building, `cpack --config build/linux/CPackConfig.cmake -G DEB`, then `sudo apt install ./wsm_*.deb`
+- Fedora: the same with `-G RPM`, then `sudo dnf install ./wsm-*.rpm`
+- AppImage: `packaging/linux/build-appimage.sh build/linux` (see the script for what it needs)
+
+### Build from source
+
+You need CMake 3.25, Ninja, a C++20 compiler, wayland-protocols 1.39 or newer (Ubuntu 24.04 has an older one) and the development packages of the libraries above.
+
+```sh
+cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build/linux
+sudo cmake --install build/linux
+scripts/build-reims-vgpu.sh   # the macOS runtime's programs (about 630 MB of sources)
+```
+
+For an installed package give the script WSM's folder: `--root ~/.local/share/wsm`.
+
+### First start
+
+Open **WSM** from the app menu (or run `WsmManager`), choose **Use an installer I already have**, and wait for setup to finish. Then add Mac apps in the app library.
+
+### Known limitations
+
+- Verified with a real macOS on one PC only (above).
+- The X11 backend has no file drag-and-drop and no window icons.
+
 ## Screenshots
 
 **Xcode on the Windows desktop**
