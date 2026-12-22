@@ -22,7 +22,7 @@ After a finished setup, installer images inside WSM's own `runtime/reims-ctl/ins
 
 ## GPU desktop
 
-**Mac mode > GPU desktop** shows the whole macOS desktop in the engine's own window, drawn by the graphics card, instead of one window per Mac app. It needs GPU acceleration and a desktop session, and changing it restarts macOS. Shut macOS down from its Apple menu or from WSM: closing the engine's window asks "Turn off the VM?", which is a power cut. Ctrl+Alt+Super releases the keyboard. macOS isn't paused when idle in this mode.
+**Mac mode > GPU desktop** shows the whole macOS desktop in the engine's own window, drawn by the graphics card, instead of one window per Mac app. It needs GPU acceleration and a desktop session, and changing it restarts macOS. Shut macOS down from its Apple menu or from WSM: closing the engine's window asks "Turn off the VM?", which is a power cut. Ctrl+Alt+G releases the keyboard. macOS isn't paused when idle in this mode.
 
 ## Restore points
 

@@ -16,3 +16,8 @@ macOS, application interfaces shown in screenshots/videos, trademarks and
 community-contributed media are not licensed as WSM source code by this
 notice. Their respective owners retain their rights. WSM is independent
 of Apple and Microsoft; attribution does not imply endorsement.
+
+WSM for Linux (https://github.com/kekurttel/WSM, branch linux-port) is a
+modified version of WSM 0.2.9: a Linux host was added in 2026 by kekurttel,
+with changes across src/, tests/, packaging/, scripts/ and the documentation.
+The repository's history lists every modified file.

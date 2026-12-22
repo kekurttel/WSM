@@ -1,355 +1,228 @@
 <p align="center"><img src="assets/branding/wsm-icon.png" width="128" alt="WSM icon"></p>
-<h1 align="center">WSM</h1>
-<p align="center"><strong>Windows Subsystem for macOS</strong><br>Like WSL — but for macOS apps.</p>
-<p align="center"><img src="assets/branding/release-badge.svg" alt="Release 0.2.9"> <img src="assets/branding/platform-badge.svg" alt="Windows x64 and Windows on ARM64"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
+<h1 align="center">WSM for Linux</h1>
+<p align="center"><strong>Mac apps on your Linux desktop.</strong><br>Each in its own window, or the whole macOS desktop in full screen.</p>
+<p align="center"><img src="assets/branding/platform-badge-linux.svg" alt="Linux x86-64, KVM, Wayland"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
 
-WSM brings Mac applications directly to your Windows desktop. Inspired by the app-focused workflow of WSL, it handles macOS setup, startup and background services for you. Open supported Mac apps from WSM, the Start menu or their shortcuts, and use them in individual windows alongside your Windows applications.
+WSM for Linux runs macOS in a KVM virtual machine with GPU acceleration and brings its apps to your desktop. Safari, Finder or TextEdit open as ordinary Wayland windows beside your Linux programs. When you want all of macOS, one switch shows its full desktop, drawn directly by your graphics card.
 
-After setup, add an app through the WSM library or open a supported Mac installer from File Explorer. WSM integrates app windows with the Windows taskbar, offers Start menu and desktop shortcuts, and provides shared clipboard and Windows drive access. The runtime can pause when idle and resume when needed.
+It is a Linux port of [mxhm11cr/WSM](https://github.com/mxhm11cr/WSM), which does the same on Windows. **For Windows, use the original project.**
 
-> **Ready for everyday use:** WSM with macOS Tahoe (26) is generally stable for daily use, including supported Mac apps, Xcode and iOS Simulator. App and hardware compatibility can still vary. **macOS 27 remains experimental** and is still being refined; some workflows, menus and scrolling can be slower.
+[Requirements](#requirements) · [Install](#install) · [First start](#first-start) · [Everyday use](#everyday-use) · [What is tested](#what-is-tested) · [FAQ](#faq) · [How it works](#how-it-works)
 
-Please search existing [issues](https://github.com/mxhm11cr/WSM/issues) before opening a report. If one matches your problem, add your details there. Include the WSM diagnostic report and, for setup problems, the matching logs and screen capture so we can reproduce and investigate it.
+> **Early days.** This port has run a real macOS on one PC so far. Expect rough edges on other hardware, and keep backups of anything you put in the virtual Mac.
 
-[Download 0.2.9](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe) · [Getting started](#getting-started) · [Discord](https://discord.gg/xYSAg4SfAJ) · [Features](#features) · [Screenshots](#screenshots) · [Performance](#performance) · [How it works](#how-it-works) · [FAQ](#faq)
-
-> **Official downloads only:** get WSM from [this repository's Releases page](https://github.com/mxhm11cr/WSM/releases). Do not download WSM installers or repackaged builds from other websites or mirrors.
-
-## See it running
-
-### iOS Simulator on Windows
-
-https://github.com/user-attachments/assets/9007e6b3-848b-4b0f-9528-843d5ef581c4
-
-[Watch the full iOS Simulator video](docs/media/ios.mp4)
-
-iOS Simulator is now a supported feature, rather than experimental. For the best experience, use a PC with **at least 16 GB RAM**, and allocate **at least 8 GB RAM and preferably 6 or more vCPUs** to the macOS runtime in WSM Settings.
-
-### Xcode on Windows
-
-https://github.com/user-attachments/assets/7b23a0ef-dd69-4a2f-863e-96a033fb521e
-
-[Watch the full Xcode video](docs/media/xcode.mp4)
-
-### GarageBand on Windows
-
-https://github.com/user-attachments/assets/bd40b507-60a3-48b9-a1b2-0593067ff6a4
-
-[Watch the full GarageBand video](docs/media/garage.mp4)
-
-### Logic Pro — community screenshot
-
-![Logic Pro running in WSM — screenshot contributed by a user](docs/media/logicpro.webp)
-
-Logic Pro screenshot contributed by a WSM user. Individual app results and workflows may vary.
-
-### Safari on Windows
-
-https://github.com/user-attachments/assets/e5e10dcc-f928-4ec8-910c-68377bc18349
-
-[Watch the full Safari video](assets/videos/safari.mp4)
-
-### WSM App Library
-
-https://github.com/user-attachments/assets/dc418428-faef-4d71-acfd-998a7267f0c0
-
-[Watch the full library video](assets/videos/library.mp4)
-
-
-
-## New in 0.2.9
-
-- **Mac mode:** open the complete macOS desktop in one window from **Settings > Mac mode**, or keep using separate Mac app windows.
-- **More reliable setup:** handle Recovery's language picker, retry an installation that returns to Recovery, and explain blocked programs or broken runtime entries.
-- **Better desktop integration:** improved title-bar dragging, resizing, rounded corners, menus and non-US keyboard input.
-- **Clearer diagnostics:** one main **logs/wsm.log** with system details, setup stages and errors, plus diagnostic export from **Settings > Help**.
-- **13 interface languages**, including Turkish, and switching between macOS 27 and Tahoe from Settings.
-
-See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update instructions and known issues.
+> **No macOS included.** This repository ships no Apple software, and WSM doesn't download any on Linux. You supply the installer. Apple's [software licence](https://www.apple.com/legal/sla/) allows macOS in a virtual machine on Apple-branded computers only; whether your use is covered is for you to check.
 
 ## Features
 
-- **Individual app windows** — macOS applications appear alongside Windows applications, with their own taskbar icons.
-- **Mac mode** — optional (Settings > Mac mode): the whole macOS desktop, with its menu bar, Dock and every app, in one resizable window; F11 makes it fullscreen, and **Open** next to it in Settings brings it back after you close it.
-- **Native-style sizing and menus** — resize app windows from their edges; app scaling follows Windows display scaling, and the app's real File, Edit and View menus appear on hover.
-- **Fullscreen apps** — use the green window button, F11 or Alt+Enter; press Esc to return to the previous window size.
-- **App library and installation** — manage apps from WSM or open supported `.dmg`, `.pkg`, and `.app` files.
-- **System Apps folder** — 38 built-in macOS apps, including Finder, System Settings, Terminal, Activity Monitor, Console, Disk Utility, Calculator, Notes and Preview.
-- **Xcode workflows** — automated first-launch component setup and license handling, including after Xcode updates.
-- **iOS Simulator** — run simulator devices alongside Windows applications, with a lighter device profile and regular support in 0.2.6.
-- **Responsive streaming and input** — approximately 60 fps app windows, lower key/click latency and preserved macOS animations in new installations.
-- **GPU acceleration on supported hosts** — a virtual GPU exposes Metal support; graphics-driver and hardware compatibility still apply.
-- **One installer for x64 and ARM64 PCs** — hardware virtualization on supported Intel/AMD systems, and a slower software-emulated runtime on Windows on ARM64.
-- **Desktop integration** — shortcuts, clipboard sharing, AltGr input, file drag and drop, and Windows folders in Finder.
-- **Runtime settings and updates** — choose CPU and memory allocations, reclaim memory when idle, change the runtime password and check for WSM updates.
+- **App windows:** every Mac app gets a window of its own, with its icon, title bar, menus and popovers. They tile, float and go full screen like any other window.
+- **GPU desktop:** all of macOS in one window or full screen, presented by your GPU at your monitor's refresh rate.
+- **Metal on Vulkan:** macOS sees your graphics card through [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and reports Metal 3.
+- **Unattended setup:** choose the installer image and wait. WSM prepares the disk, installs macOS and creates the account.
+- **Shared clipboard**, both ways.
+- **Your files in macOS:** your home folder is at `~/Linux`. SSH and GnuPG keys, keyrings and WSM's own folder are left out.
+- **Sound** through PipeWire.
+- **Touchpad:** two-finger scrolling, and pinch to zoom.
+- **Restore points:** keep macOS as it is now and go back to it later.
+- **Desktop integration:** app menu entries, a tray icon and a systemd user service.
+- **VNC:** view the Mac from this PC, or from another device if you turn that on.
 
-## Getting started
+## Requirements
 
-### Requirements
+| | |
+| --- | --- |
+| CPU | x86-64 with virtualization (VT-x or AMD-V) turned on; AVX2 recommended |
+| Kernel | Linux 7.2 or newer, with `/dev/kvm` and `/dev/udmabuf` |
+| GPU | A Vulkan driver. Tested on NVIDIA only |
+| Memory | 16 GB or more recommended; macOS gets about a third |
+| Disk | About 60 GB free during setup, about 25 GB used afterwards. An SSD matters |
+| Desktop | Wayland. X11 works with fewer features |
 
-- Windows 10 (21H2 or newer) or Windows 11 on Intel/AMD x64; Windows 11 on ARM64 with x64 emulation uses the same installer.
-- For x64 hardware acceleration: virtualization enabled in firmware and Windows Hypervisor Platform available and running.
-- 6 GB RAM minimum; more memory is recommended for multitasking.
-- A Vulkan-capable GPU; an SSD and sufficient free disk space for macOS are recommended.
-- An internet connection for initial setup.
-
-### Xcode and iOS Simulator resources
-
-| Workload | Minimum RAM in the Windows PC | RAM allocated to macOS | CPU allocation |
-| --- | --- | --- | --- |
-| Xcode without iOS Simulator | 8 GB | About 4 GB | Allocate according to the workload and available cores |
-| iOS Simulator | 16 GB | At least 8 GB | 6 or more vCPUs recommended for the best experience |
-
-These allocations are configured in WSM Settings. Leave enough memory and CPU resources for Windows and other applications. Large projects and multiple simulator devices can need more resources.
-
-### Windows on ARM64
-
-`WSM-Setup-0.2.9.exe` also installs on Windows on ARM64, including Snapdragon PCs. WSM runs through Windows' x64 emulation, while the x86-64 macOS guest uses QEMU's TCG software CPU emulation. Setup, first boot and CPU-heavy apps can take several times longer than on an x64 PC using WHPX. Graphics-driver availability remains relevant, and the x86-64 guest retains its app-architecture limitations.
-
-The AMD/ARM support changes were developer-tested on an Intel PC; real AMD and ARM64 hardware coverage is still being expanded. Include a WSM diagnostic report when reporting a platform-specific failure.
-
-### Installation
-
-1. Download [WSM-Setup-0.2.9.exe](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe).
-2. Run the installer and choose where to install WSM.
-3. Open WSM and follow the setup wizard to prepare the macOS runtime.
-4. Add a supported app or choose a built-in app from the library, then launch it from WSM or its shortcut.
-
-The WSM package does not include a macOS disk image; setup downloads macOS from Apple. The first launch after a full shutdown takes longer than launching an app when the runtime is already running.
-
-Allow approximately **40–60 minutes for the complete initial macOS Tahoe (26) setup on an SSD on a hardware-accelerated x64 PC**, including the macOS download and installation. This is an estimate: internet speed, storage, hardware and background load affect the total, and slower drives or ARM64 software emulation can take substantially longer. Setup identifies the drive type and warns before using a slow drive. An initial clean runtime uses around 20 GB after setup in development testing; downloads and installation need additional temporary space, and installed apps increase usage.
-
-To update an existing installation, save your Mac documents, quit WSM from the system tray and run the new installer over the same WSM installation. Keep the existing runtime disk; an ordinary WSM update does not require downloading or installing macOS again.
-
-### Uninstalling
-
-Save your Mac documents, then uninstall WSM from **Settings > Apps > Installed apps** in Windows. The uninstaller:
-
-- stops the macOS runtime and closes WSM;
-- removes WSM's program files, its Start menu and Desktop shortcuts, the shortcut of every Mac app, taskbar pins of WSM and of Mac apps, its `.dmg`, `.pkg` and `.app` file associations and its startup entry;
-- removes what WSM keeps outside its folder: the copy of the runtime's SSH key in `%LOCALAPPDATA%\WSM`, and its streamed frame, update downloads and diagnostic reports in `%TEMP%`, as well as its logs and the WSM window's browser cache;
-- asks whether to delete the macOS runtime as well (macOS, the Mac apps in it, their documents and the downloaded installer). Choose **No** to keep it for a later installation in the same folder; a silent uninstall always keeps it.
-
-WSM installs no Windows service, scheduled task or driver, and writes only to your user account (`HKCU`). Windows Hypervisor Platform stays on; turn it off in **Turn Windows features on or off** if nothing else uses it.
-
-If you kept the runtime, it stays in the WSM folder (`%LOCALAPPDATA%\Programs\WSM` by default): `runtime` holds macOS and its settings, `cache` the downloads and tools. If you moved the runtime with **Choose storage location**, its disk and installer are in the folder named in `runtime\config\storage-path.txt`. Delete those folders to remove everything.
-
-## Linux
-
-The Linux host is new. macOS 26.7.3 has been installed and used with it on **one PC so far** (CachyOS, kernel 7.3, Hyprland, Intel i5-12450HX, NVIDIA RTX 4050 Laptop): unattended setup, app windows, keyboard and mouse, clipboard text, sound, the shared folder, and the full-screen GPU desktop. AMD and Intel GPUs, KDE, GNOME, X11 and USB devices are untested, and the Windows build has not been compiled since the port. Details are in [docs/LINUX.md](docs/LINUX.md).
-
-WSM ships no macOS and doesn't download it on Linux. You supply a macOS offline installer image, and Apple's software licence applies to it: check that your use and your hardware are covered.
-
-### Requirements
-
-- x86-64 PC with virtualization enabled, Linux kernel 7.2 or newer, `/dev/kvm` (your user in the `kvm` group) and `/dev/udmabuf`.
-- A Wayland session, or X11/XWayland; a Vulkan-capable GPU; GTK 4, WebKitGTK 6, PipeWire.
-- About 60 GB free during setup.
-
-### Install
-
-Build a package from the checkout (none are published yet):
-
-- Arch and CachyOS: `cd packaging/linux && makepkg -si`
-- Debian family: after building, `cpack --config build/linux/CPackConfig.cmake -G DEB`, then `sudo apt install ./wsm_*.deb`
-- Fedora: the same with `-G RPM`, then `sudo dnf install ./wsm-*.rpm`
-- AppImage: `packaging/linux/build-appimage.sh build/linux` (see the script for what it needs)
-
-### Build from source
-
-You need CMake 3.25, Ninja, a C++20 compiler, wayland-protocols 1.39 or newer (Ubuntu 24.04 has an older one) and the development packages of the libraries above.
+Your user needs access to KVM:
 
 ```sh
-cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build build/linux
-sudo cmake --install build/linux
-scripts/build-reims-vgpu.sh   # the macOS runtime's programs (about 630 MB of sources)
+sudo usermod -aG kvm "$USER"   # then log out and in again
 ```
 
-For an installed package give the script WSM's folder: `--root ~/.local/share/wsm`.
+## Install
 
-### First start
+No packages are published yet, so you build it. Three steps: dependencies, WSM, and the engine that runs macOS.
 
-Open **WSM** from the app menu (or run `WsmManager`), choose **Use an installer I already have**, and wait for setup to finish. Then add Mac apps in the app library.
+**1. Dependencies**
 
-### Known limitations
+<details open>
+<summary>Arch, CachyOS</summary>
 
-- Verified with a real macOS on one PC only (above).
-- The X11 backend has no file drag-and-drop and no window icons.
+```sh
+sudo pacman -S --needed base-devel git cmake ninja pkgconf wayland-protocols gtk4 webkitgtk-6.0 libpipewire \
+  libsecret curl openssl dbus libpng zlib vulkan-headers vulkan-icd-loader wayland libxkbcommon libxkbcommon-x11 \
+  libxcb openssh 7zip rustup
+```
+</details>
 
-## Screenshots
+<details>
+<summary>Fedora</summary>
 
-**Xcode on the Windows desktop**
+```sh
+sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config git gtk4-devel webkitgtk6.0-devel pipewire-devel \
+  libsecret-devel libcurl-devel openssl-devel dbus-devel glib2-devel libpng-devel zlib-devel vulkan-headers \
+  vulkan-loader-devel wayland-devel wayland-protocols-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel \
+  openssh-clients 7zip
+```
+</details>
 
-![Xcode on the full Windows desktop](docs/media/s4.png)
+<details>
+<summary>Debian, Ubuntu</summary>
 
-**GarageBand on the Windows desktop**
-
-![GarageBand on the full Windows desktop](docs/media/s3.png)
-
-**Mac App Store on the Windows desktop**
-
-![Mac App Store on the full Windows desktop](assets/screenshots/s2.png)
-
-**Safari on the Windows desktop**
-
-![Safari on the full Windows desktop](assets/screenshots/s1.png)
-
-## Performance
-
-In **0.2.8**, the experimental macOS 27 runtime reached its desktop in about **100 seconds** on the tested SSD-equipped PC, compared with **577 seconds** on 0.2.7. SSH and app access became available in about 50 seconds. These are observed results, not guarantees for every PC. The macOS 27 build itself can still take several hours; large-page scrolling remains around 10–15 fps in the measured Safari workload, and some menus can take 2–4 seconds to open. See the [0.2.8 release notes](docs/RELEASE-0.2.8.md) for the measurements and limitations.
-
-The following 0.2.6 development measurements describe the tested rendering/input path, not guaranteed timings for every host or application:
-
-| Measurement | Previous tested path | 0.2.6 |
-| --- | --- | --- |
-| App window streaming | About 30 fps | About 60 fps |
-| Key press to visible pixels | About 200 ms | 31 ms median |
-| Click to visible pixels | — | About 29 ms |
-| Full-screen content change | About 218 ms | About 57 ms |
-
-Frames are read when macOS presents them, avoiding the earlier wait across display refreshes. Keyboard polling is now 1 ms rather than 8 ms. New installs retain macOS animations; existing installations keep their current Reduce Motion preference. The lighter iOS Simulator device profile reached about 57% runtime idle CPU with a device open in development testing; idle CPU use outside that workload was unchanged.
-
-Initial macOS Tahoe (26) setup on an SSD-equipped, hardware-accelerated x64 PC is estimated at **40–60 minutes in total**. The experimental macOS 27 build is separate and can take several hours. For context, the following earlier **0.2.5 setup comparison on the same slower test PC** is retained; it is separate from the 0.2.6 input measurements:
-
-| Measurement | Before | 0.2.5 |
-| --- | --- | --- |
-| Complete setup on the slower test PC | 139 min | 82 min |
-| Installer preparation/copy phase | About 16 min | Under 4 min |
-| Disk preparation | 94 s | 30 s |
-| Disk selection | 65 s | 20 s |
-| Offline setup | 4.5 min | About 3 min |
-
-The installer normally runs directly from its installer disk, avoiding a roughly 17 GB copy and reducing peak setup disk usage by about the same amount. A copy-based fallback remains available if the direct path cannot be used.
-
-Results depend on hardware, storage, app, and configuration. See [performance notes](docs/PERFORMANCE.md) for more context.
-
-These are example measurements, not guaranteed timings or end-to-end latency for every app. Cold starts and first app launches can be much slower on a hard disk, and occasional input or display delays remain under investigation.
-
-## How it works
-
-WSM prepares and starts macOS in the background, then connects its applications to the Windows desktop. The background service tracks Mac windows and delivers their contents and input to individual Windows windows. WSM Manager provides setup, the app library and settings; services inside macOS handle application integration and shared resources. QEMU and the graphics stack provide the underlying runtime, with Windows Hypervisor Platform acceleration on supported x64 PCs and software CPU emulation on Windows on ARM.
-
-```text
-Windows desktop & WSM Manager
-        ↓
-Host service & window compositor
-        ↓
-Managed macOS runtime & integration services
-        ↓
-macOS applications
+```sh
+sudo apt install cmake ninja-build g++ pkg-config git libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev \
+  libsecret-1-dev libcurl4-openssl-dev libssl-dev libdbus-1-dev libglib2.0-dev libpng-dev zlib1g-dev libvulkan-dev \
+  libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev \
+  libxcb-render0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xkb-dev openssh-client p7zip-full
 ```
 
-## Project structure
+Ubuntu 24.04's wayland-protocols is too old: WSM needs 1.39 or newer. Its kernel is older than 7.2 as well.
+</details>
 
-- `src/wsm-core` — host checks and runtime management.
-- `src/wsm-runtime` — background service, app management, setup and streaming.
-- `src/wsm-compositor` — Windows window composition.
-- `src/wsm-manager` — setup wizard and app library interface.
-- `src/wsm-guest` and `src/wsm-guest-agent` — guest-side scripts and integration.
-- `src/wsm-services` and `src/wsm-proto` — services and shared protocol definitions.
-- `tests` — core tests; `packaging` — release packaging.
+**2. WSM**
+
+```sh
+git clone -b linux-port https://github.com/kekurttel/WSM.git
+cd WSM
+cmake -S . -B build/main -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/main
+```
+
+**3. The engine** (reims-vgpu and its QEMU, with WSM's patches)
+
+```sh
+scripts/build-reims-vgpu.sh --clean
+```
+
+It asks before it downloads about 630 MB of sources, needs Rust through rustup, and takes around 20 minutes. `--clean` removes the build folders afterwards.
+
+Then see whether anything is missing:
+
+```sh
+build/main/bin/wsm doctor
+```
+
+Running from the checkout is the tested way. Files for an Arch package, `.deb`, `.rpm` and AppImage are in [packaging/linux](packaging/linux), but none of those has been installed and tried yet.
+
+## First start
+
+**1. Get the installer.** This is your own download from Apple, about 18 GB. If it stops, run the same command again and it goes on where it was.
+
+```sh
+cache/cargo/bin/reims-util offline-installer 26.7.3 -o "$PWD/runtime/reims-ctl/installers"
+```
+
+**2. Install macOS.** WSM asks for your agreement to Apple's licence, then works on its own. It took 30 minutes on the test PC.
+
+```sh
+build/main/bin/wsmd &
+build/main/bin/wsm setup
+```
+
+Or run `build/main/bin/WsmManager` and follow the pages. When setup is finished, WSM deletes the installer image from its own folder. One you chose from somewhere else stays.
+
+## Everyday use
+
+`scripts/mac.sh` starts and stops everything. Its messages are in Turkish for now.
+
+| Command | What it does |
+| --- | --- |
+| `scripts/mac.sh start` | The macOS desktop in full screen |
+| `scripts/mac.sh window` | The same in a window |
+| `scripts/mac.sh apps com.apple.Safari` | A Mac app in a window of its own |
+| `scripts/mac.sh stop` | Shuts macOS down properly, then WSM |
+| `scripts/mac.sh ui` | The app library and settings |
+| `scripts/mac.sh vnc` | The Mac's screen over VNC, on this PC |
+| `scripts/mac.sh vnc-lan on sifreli` | VNC for other devices, with a password |
+| `scripts/mac-shrink.sh` | Makes the Mac's disk file smaller |
+
+**Keys**
+
+- In the GPU desktop the keyboard belongs to macOS and `Super` is ⌘. **`Ctrl+Alt+G`** gives it back to Linux, and takes it again.
+- In app windows `Ctrl` works as ⌘, so `Ctrl+C` and `Ctrl+V` do what you expect.
+- macOS starts with a US layout. Add yours in System Settings > Keyboard > Input Sources.
+
+> [!WARNING]
+> `vnc-lan on` without `sifreli` opens the Mac to **everyone on your network with no password**, and your home folder with it. VNC isn't encrypted either way. Turn it off with `vnc-lan off` and restart macOS.
+
+## What is tested
+
+One PC: CachyOS, kernel 7.3, Hyprland, Intel i5-12450HX, NVIDIA RTX 4050 Laptop, macOS 26.7.3.
+
+| Works there | Not tried yet |
+| --- | --- |
+| Setup from start to finish, 30 minutes | AMD and Intel GPUs |
+| Safari, TextEdit and Finder in their own windows | KDE, GNOME and other desktops |
+| Mouse, scrolling, typing with a Turkish layout | X11 sessions |
+| Clipboard text both ways | Images and files through the clipboard |
+| Shared folder, sound | iPhone, iPad and Bluetooth over USB |
+| GPU desktop, full screen at 144 Hz | Going back to a restore point |
+| Taking restore points, shrinking the disk | Xcode, iOS Simulator, pro audio and video apps |
+| VNC with and without a password | macOS 27 |
+
+In app windows, input reached the screen in 23 ms in one measurement. The 26 automated tests pass; most use stand-ins for macOS.
+
+**Known limitations**
+
+- App windows show macOS's screen cut into pieces. A part that another Mac window covers stays blank until its window comes to the front.
+- X11 has no file drag-and-drop and no window icons.
+- Three-finger gestures don't reach macOS. Pinch is sent as ⌘+ and ⌘−.
+- On GNOME, clipboard sharing goes through XWayland and can lag, and the tray icon needs an extension.
+- Closing the GPU desktop's window cuts the Mac's power. Shut down from the Apple menu or with `mac.sh stop`.
 
 ## FAQ
 
-### How do Mac apps fit into Windows?
+**Is this a real Mac?** No. It is macOS in a virtual machine. Services that check the hardware, such as iMessage or FaceTime, may refuse to work.
 
-WSM manages macOS behind the app windows: setup, startup, background services and desktop integration are handled through WSM. Launch apps from the library, Start menu or shortcuts, use their individual taskbar buttons, and work with Windows files through the shared folders. The WSL-inspired comparison describes this integrated workflow; compatibility still depends on each app and the selected macOS runtime.
+**Are games fast?** Metal apps run on your GPU, but this isn't measured yet. Use the GPU desktop for them: app windows copy each picture once more.
 
-### Will every Mac app work?
+**What is the Mac's password?** The user is `wsm`. WSM makes a password during setup; see and change it in WsmManager under Settings.
 
-Compatibility varies with the app, its architecture, and its requirements. Some applications or integrations may not work yet.
+**Something is wrong. What now?** Run `wsm doctor`, then look at `logs/wsm.log`. [docs/LINUX.md](docs/LINUX.md) has file locations, settings and troubleshooting. Report problems with the Linux port [here](https://github.com/kekurttel/WSM/issues), not to the original project.
 
-### Can I access Windows files?
+**How do I remove it?** Delete the checkout. macOS and all its data are in its `runtime` folder.
 
-WSM exposes Windows drives inside macOS through `~/Windows`. An application may ask for permission to access a shared volume.
+## How it works
 
-### Why is the first launch slower?
-
-The macOS runtime needs to start after a full shutdown. Opening an app while it is already running or resuming from idle is generally faster. An SSD is recommended.
-
-### What is the macOS password?
-
-WSM creates the macOS user `wsm` with a random password and signs in automatically. When a Mac app asks for an administrator password, open WSM's **Settings > Runtime password** and select **Show**; you can change it there too.
-
-### Does it run on Windows 10?
-
-Yes, Windows 10 21H2 or newer (and Windows 11), with Windows Hypervisor Platform turned on.
-
-### Windows Defender warns about WSM
-
-WSM's installer and programs are not code-signed yet, so SmartScreen and some antivirus products flag them as unknown. Download WSM only from this repository's Releases page.
-
-### My GPU is refused, or setup stops at 42 %
-
-macOS's GPU acceleration (reims-vgpu) needs a Vulkan 1.3 driver with a few features older integrated GPUs lack (Intel UHD 6xx, some Iris Xe drivers). WSM then switches to compatible graphics (VMware SVGA, no acceleration) by itself; Settings > Graphics shows which one is in use and switches back.
-
-If macOS Recovery asks for its language before setup can continue, setup answers it in English by itself; leave English selected. If setup still stops at 42 % with "WSM couldn't take control of the macOS installer", report it with `logs/provision.log` and `cache/tmp/prov_screen.ppm` (zipped) from the WSM folder: the picture shows what Recovery was waiting for.
-
-### Setup stays at 58–63 %
-
-macOS can restart into Recovery in the middle of the installation. Setup notices that after about 2 minutes and starts the installation again on the same disk, without downloading macOS again. If it ends in Recovery three times, setup stops with a message; report it with `logs/provision.log` and `logs/last-installer-screen.ppm` (zipped) from the WSM folder.
-
-### App windows stay black on AMD integrated graphics
-
-Ryzen integrated GPUs often get only 512 MB of dedicated memory, and the driver resets the GPU when macOS composites its first windows. WSM switches to compatible graphics after that happens twice. To keep GPU acceleration, raise the integrated GPU's memory in BIOS/UEFI (often **UMA Frame Buffer Size**, under AMD CBS > NBIO > GFX Configuration) to 2–4 GB, then select GPU acceleration again in Settings > Graphics.
-
-### Setup can't reach Apple or GitHub
-
-Setup downloads macOS from Apple (`swscan.apple.com`) and OpenCore from GitHub. On networks that block them, connect through a VPN, or select **Use an installer I already have…** in setup and pick a `macOS-…-offline-installer.img` that WSM downloaded before (on this or another PC).
-
-### Can I run other macOS versions?
-
-WSM installs macOS Tahoe (26). **macOS 27** is experimental: on a working Tahoe runtime with GPU acceleration, **Settings > macOS 27 > Build macOS 27** builds it next to 26 with [Liberator](https://github.com/nullmoth/liberator) (nullmoth, PolyForm Noncommercial 1.0.0; WSM downloads it from its official release and checks it). It needs about **100 GB free**, and building and installing it can take **several hours**, substantially longer than the ordinary Tahoe setup. Start it when the PC is not needed for demanding work so the CPU and storage load does not interrupt your work; leave the PC powered on and connected to the internet. Settings shows the build progress, and the process resumes from its saved stage after WSM closes or Windows restarts. After completion, macOS 27 starts by default. **Remove macOS 26** can then reclaim Tahoe's space; Recovery is retained for repairs. This experimental workflow has been fully tested on one NVIDIA-equipped PC.
-
-## Roadmap
-
-- Continue improving input latency, scrolling, app loading and setup reliability.
-- Broaden Xcode workflows and application compatibility across different hardware.
-- Investigate additional macOS integrations such as iMessage and AirDrop; a bundled application alone does not guarantee that its online services work.
-- Improve application compatibility and desktop integration.
-- Explore a lighter runtime mode.
-
-## Building from source
-
-The native components use C++20, CMake, MSVC and WebView2. Extract the Microsoft.Web.WebView2 SDK into `third_party/webview2`, or configure `-DWSM_WEBVIEW2_DIR=<SDK directory>`. The Windows CI workflow documents a pinned SDK version and builds the native targets with selected headless tests. Release packaging additionally needs the prepared runtime binaries and firmware; CI does not prove that real macOS installation or app/device workflows work.
-
-What you need:
-
-- Visual Studio 2022 or later (or its Build Tools) with **Desktop development with C++** (MSVC v143 or later and a Windows 10/11 SDK);
-- CMake 3.25 or later;
-- the Microsoft.Web.WebView2 NuGet package, at the version `.github/workflows/ci.yml` pins, extracted into `third_party/webview2`.
-
-```powershell
-cmake -S . -B build/native -G "Visual Studio 17 2022" -A x64
-cmake --build build/native --config Release --parallel
-ctest --test-dir build/native -C Release --output-on-failure -E wsm_runtime_storage_tests
+```
+Mac apps ── macOS 26 in QEMU/KVM ── reims-vgpu (Metal to Vulkan) ── your GPU
+                      │
+                    wsmd ── app windows (Wayland/X11), clipboard, PipeWire, WebDAV, tray
+                      │
+           wsm, WsmManager, app menu entries
 ```
 
-The tests use `%TEMP%`, so they run from any folder and drive. `wsm_runtime_storage_tests` makes junctions on other drives and is left out above. `scripts/build-reims-vgpu.ps1` builds the GPU runtime in `<WSM folder>\upstream\reims-vgpu` with the portable MSYS2 toolchain in `<WSM folder>\toolchains\msys64`; it takes the WSM folder from its own location, or from `%WSM_ROOT%`.
+| Folder | What is in it |
+| --- | --- |
+| `src/wsm-platform` | Processes, sockets, dialogs, tray, keyring for Linux |
+| `src/wsm-core` | Virtual machine control, KVM and Vulkan checks |
+| `src/wsm-compositor` | App windows on Wayland and X11 |
+| `src/wsm-services` | Clipboard, sound, shared folders |
+| `src/wsm-runtime` | The `wsmd` service, setup, window streaming, the `wsm` command |
+| `src/wsm-manager` | The app library and settings pages |
+| `packaging/patches` | WSM's changes to reims-vgpu and QEMU |
 
-## Contributing, support and security
+The Windows code is still in the tree, but this port hasn't been compiled on Windows.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Behavioral changes require real WSM testing before merging; untested work should remain a draft until a maintainer or trusted tester verifies it. Use the [issue forms](https://github.com/mxhm11cr/WSM/issues/new/choose) and [diagnostic instructions](SUPPORT.md) for setup and runtime problems. Please follow the [community conduct guidelines](CODE_OF_CONDUCT.md).
+## Contributing
 
-Join the [WSM Discord community](https://discord.gg/xYSAg4SfAJ) for discussion, community help and testing feedback. Reproducible bug reports should still use GitHub's issue forms so logs and progress stay together.
+Reports from other hardware help most: your distribution, kernel, GPU, desktop, what worked and what didn't. Run the tests before a pull request:
 
-Report vulnerabilities privately following [SECURITY.md](SECURITY.md), rather than posting exploit details in public issues.
+```sh
+ctest --test-dir build/main --output-on-failure
+```
 
-## License and attribution
+## Credits and licence
 
-Original WSM code and documentation are licensed under [Apache-2.0](LICENSE), unless otherwise stated. Preserve applicable copyright, license and attribution notices, including [NOTICE](NOTICE), and identify modifications as required by the license. Third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Media, third-party application interfaces and trademarks are not relicensed as WSM source code.
+- **[WSM](https://github.com/mxhm11cr/WSM)** by mxhm11cr and contributors: the original project, and most of what this port is built on.
+- **[reims-vgpu](https://github.com/steelbrain/reims-vgpu)** by steelbrain: the virtual GPU, its QEMU and the tools that run macOS.
+- **QEMU, OpenCore, EDK2** and the projects in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Acknowledgments
+The Linux port was written by kekurttel with AI assistance. WSM's code is under [Apache-2.0](LICENSE); keep the [NOTICE](NOTICE) when you pass it on. Third-party parts keep their own licences.
 
-WSM builds on work from QEMU, reims-vgpu, OpenCore, EDK2 and other upstream projects. macOS and related marks belong to Apple Inc.; Windows belongs to Microsoft Corporation. WSM is an independent project and is not affiliated with either company.
-
-
-## Star history
-
-<a href="https://gitstars.io/repo/github/mxhm11cr/WSM">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://gitstars.io/api/embed/gitstars.svg?provider=github&repo=mxhm11cr%2FWSM&theme=dark&range=90d&metric=stars">
-    <img alt="GitHub star history for mxhm11cr/WSM" src="https://gitstars.io/api/embed/gitstars.svg?provider=github&repo=mxhm11cr%2FWSM&theme=light&range=90d&metric=stars">
-  </picture>
-</a>
+This is an independent project, not affiliated with Apple, Microsoft or the original WSM. macOS, Safari, Finder and Metal are trademarks of Apple Inc. Linux is a trademark of Linus Torvalds.
