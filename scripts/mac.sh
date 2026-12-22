@@ -3,6 +3,7 @@
 #
 #   scripts/mac.sh start            tam macOS masaüstü, tam ekran (Ctrl+Alt+G: klavye Linux'a)
 #   scripts/mac.sh window           aynısı, tam ekran yerine pencerede
+#   scripts/mac.sh shortcut         uygulama menüsüne "macOS" kısayolunu ekler
 #   scripts/mac.sh full             açık Mac penceresini (yeniden) tam ekran yapar
 #   scripts/mac.sh apps [uygulama]  her Mac uygulaması ayrı pencerede (ör. com.apple.Safari)
 #   scripts/mac.sh stop             macOS'u düzgün kapatır, sonra WSM servisini durdurur
@@ -27,7 +28,8 @@ done
 [[ -n $BIN ]] || BIN="$(dirname "$(command -v wsmd 2>/dev/null || echo /yok/wsmd)")"
 [[ -x $BIN/wsmd ]] || { echo "wsmd bulunamadı. Önce derle: cmake --build build/main" >&2; exit 1; }
 
-say() { printf '%s\n' "$*"; }
+# Uygulama menüsünden açılınca terminal yok: söylenenler bildirim olur.
+say() { printf '%s\n' "$*"; [[ -z ${MAC_NOTIFY:-} ]] || notify-send -a macOS -i "$HERE/assets/brand/wsm-256.png" macOS "$*" 2>/dev/null; return 0; }
 api() { curl -s -m "${3:-10}" -X "$1" ${4+-d "$4"} "$API$2"; }
 service_up() { curl -s -m 2 -o /dev/null "$API/api/health"; }
 
@@ -81,8 +83,12 @@ hypr_full() {
     win="$(hyprctl clients -j | jq -c '[.[]|select(.class=="reims-vgpu")][0]//empty')"
     [[ -n $win ]] && break; sleep 0.5
   done
-  [[ -n $win && "$(jq .fullscreen <<<"$win")" == 0 ]] || return 0
+  [[ -n $win ]] || return 0
   addr="$(jq -r .address <<<"$win")"
+  if [[ "$(jq .fullscreen <<<"$win")" != 0 ]]; then   # zaten tam ekran: yalnızca ona geç
+    [[ "$(hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })")" == ok ]] || hyprctl dispatch focuswindow "address:$addr" >/dev/null
+    return 0
+  fi
   # Lua yapılandırması (Hyprland 0.55+), olmazsa eski söz dizimi.
   if [[ "$(jq --argjson w "$(jq .workspace.id <<<"$win")" '[.[]|select(.workspace.id==$w)]|length' <<<"$(hyprctl clients -j)")" -gt 1 ]]; then
     [[ "$(hyprctl dispatch "hl.dsp.window.move({ workspace = \"emptynm\", window = \"address:$addr\" })")" == ok ]] ||
@@ -116,6 +122,14 @@ files_on() {
 
 case "${1:-}" in
   start|window)
+    # İki kez tıklanınca tek açılış. -o: kilit açılan servise geçmez, yoksa hiç bırakılmazdı.
+    if [[ -z ${MAC_LOCKED:-} ]] && command -v flock >/dev/null; then
+      mkdir -p "$WSM_ROOT/logs"
+      MAC_LOCKED=1 flock -n -o -E 75 "$WSM_ROOT/logs/mac-start.lock" "$0" "$@"; rc=$?
+      [[ $rc == 75 ]] && { say "macOS zaten açılıyor, birkaç saniye bekle."; exit 0; }
+      exit $rc
+    fi
+    unset MAC_LOCKED
     if [[ $1 == window ]]; then touch "$WINDOWED"; else rm -f -- "$WINDOWED"; fi
     vm_pid >/dev/null && say "macOS zaten açık: pencere/tam ekran seçimi sonraki açılışta geçerli olur."
     start_service && set_mode on && boot || exit 1
@@ -142,6 +156,36 @@ case "${1:-}" in
     for _ in {1..40}; do [[ -z "$(service_pid)" ]] && break; sleep 0.25; done
     say "macOS ve WSM kapalı." ;;
   full) hypr_full ;;
+  shortcut)
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
+    self="$HERE/scripts/mac.sh"
+    [[ $self != *[\"\`\$\\%]* ]] || { say "Klasör adındaki özel karakterler kısayolda kullanılamıyor." >&2; exit 1; }
+    cat >"$apps/macos-wsm.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=macOS
+Comment=Tam ekran macOS masaüstü
+Exec=env MAC_NOTIFY=1 "$self" start
+Icon=$HERE/assets/brand/wsm-256.png
+Terminal=false
+Categories=System;
+Keywords=mac;apple;wsm;
+Actions=stop;ui;files;
+
+[Desktop Action stop]
+Name=Mac'i güvenle kapat
+Exec=env MAC_NOTIFY=1 "$self" stop
+
+[Desktop Action ui]
+Name=Mac uygulamaları ve ayarlar
+Exec=env MAC_NOTIFY=1 "$self" ui
+
+[Desktop Action files]
+Name=Mac dosyaları
+Exec=env MAC_NOTIFY=1 "$self" files
+DESKTOP
+    command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps"
+    say "Uygulama menüsüne \"macOS\" eklendi." ;;
   ui)
     start_service || exit 1
     if [[ -x $BIN/WsmManager ]]; then setsid nohup "$BIN/WsmManager" >/dev/null 2>&1 </dev/null & else xdg-open "$API/"; fi ;;

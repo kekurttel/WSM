@@ -136,6 +136,7 @@ Or run `build/main/bin/WsmManager` and follow the pages. When setup is finished,
 | Command | What it does |
 | --- | --- |
 | `scripts/mac.sh start` | The macOS desktop in full screen |
+| `scripts/mac.sh shortcut` | Adds a "macOS" entry to your app menu that opens it |
 | `scripts/mac.sh window` | The same in a window |
 | `scripts/mac.sh apps com.apple.Safari` | A Mac app in a window of its own |
 | `scripts/mac.sh stop` | Shuts macOS down properly, then WSM |
