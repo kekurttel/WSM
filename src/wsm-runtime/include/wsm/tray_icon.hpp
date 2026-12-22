@@ -1,13 +1,20 @@
 #pragma once
+#ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #include <atomic>
-#include <functional>
 #include <string>
 #include <thread>
+#else
+#include "wsm/paths.hpp"
+#include "wsm/platform/tray.hpp"
+#include <filesystem>
+#endif
+#include <functional>
 
 namespace wsm::runtime {
 enum class TrayAction { Open, StopRuntime, Quit };
+#ifdef _WIN32
 class TrayIcon {
 public:
     ~TrayIcon() { stop(); }
@@ -78,4 +85,28 @@ private:
     std::function<void(TrayAction)> action_;
     std::thread thread_;
 };
+#else
+// The same icon and menu as a StatusNotifierItem (platform/tray.hpp). Actions come on the tray's
+// own thread. Without a tray (or a session bus) WSM runs on as usual.
+class TrayIcon {
+public:
+    bool start(std::function<void(TrayAction)> action) {
+        const auto root = wsm::core::resolve_wsm_root();
+        std::string icon = "wsm";   // the installed icon theme's name for it
+        for (const char* shipped : {"ui/wsm.png", "src/wsm-manager/wsm.png"}) {
+            const std::string file = wsm::core::wsm_asset(root, shipped);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(file, ec)) { icon = file; break; }
+        }
+        const auto item = [action](TrayAction a) { return [action, a] { action(a); }; };
+        return tray_.start("wsm", "WSM — Mac apps on Linux", icon,
+                           {{"Open WSM", item(TrayAction::Open)}, {"Stop macOS", item(TrayAction::StopRuntime)},
+                            {"", {}}, {"Quit WSM completely", item(TrayAction::Quit)}},
+                           item(TrayAction::Open));
+    }
+    void stop() { tray_.stop(); }
+private:
+    wsm::platform::Tray tray_;
+};
+#endif
 }

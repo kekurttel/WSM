@@ -13,13 +13,18 @@
 // inside the runtime show whatever is on top there; the macOS menu bar is not mirrored yet.
 #include "wsm/compositor.hpp"
 #include "wsm/protocol.hpp"
+#ifndef _WIN32
+#include "wsm/platform/process.hpp"
+#endif
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <mutex>
 #include <string>
@@ -34,6 +39,7 @@ public:
     ~WindowStreamer();
 
     void start();
+    // On Linux also ends every command still running inside macOS; none starts after it.
     void stop();
 
     // Returns true when the event belonged to a streamed window (and was forwarded).
@@ -63,7 +69,8 @@ public:
     // set_guest_clipboard puts Windows' clipboard text on the Mac pasteboard.
     void set_on_guest_clipboard(std::function<void(const std::string&)> f) { on_guest_clipboard_ = std::move(f); }
     void set_guest_clipboard(const std::string& text);
-    // The Windows drives in macOS at ~/Windows (WebDavServer's URL); mounted each time the runtime
+    // The Windows drives in macOS at ~/Windows (WebDavServer's URL; on a Linux host the user's home
+    // folder and drives, at ~/Linux); mounted each time the runtime
     // comes up, unmounted when switched off. Safe to call any time.
     void set_share(const std::string& url, bool on);
     void mount_share();
@@ -75,6 +82,10 @@ public:
     // runtime\config\desktop-mode; switching applies at once, also inside macOS (Dock shown).
     bool desktop_mode() const noexcept { return desktop_mode_.load(); }
     void set_desktop_mode(bool on);
+    // GPU desktop mode (RuntimeHost::gpu_desktop): the engine shows macOS in its own window. No WSM
+    // window and no capture then; the clipboard, the shared folder and launching apps go on.
+    bool gpu_desktop() const noexcept { return gpu_desktop_.load(); }
+    void set_gpu_desktop(bool on);
     // Shows the desktop window again after the user closed it (opening an app does too).
     void show_desktop();
     // Desktop mode: the Mac apps with a window open (whose windows are all inside the one
@@ -120,6 +131,9 @@ private:
         int missing = 0;
         bool menubar_child = false;   // a menu opened from WSM's menu bar: placed under it
         bool toolbar_popup = false;   // a list or popover hanging from a window's toolbar (shown as a menu)
+        uint32_t popup_parent = 0;    // the window it opened in
+        bool popup_stays = false;     // a sheet or alert as well as a popover: no Esc when the focus leaves
+        bool lights_unchecked = false;   // taken for a popover by its place alone: its first frame may show a title bar
         // A menu's own panel inside its window (points from each edge). macOS 27 draws menus in
         // a window far bigger than the menu, for its glass shadow; the rest is see-through.
         int trim_l = 0, trim_t = 0, trim_r = 0, trim_b = 0;
@@ -153,6 +167,8 @@ private:
     // Desktop mode's one window: the runtime's whole screen.
     static constexpr uint32_t kDesktopWid = 0xFFFFFF02u;
     std::atomic<bool> desktop_mode_{false};
+    std::atomic<bool> gpu_desktop_{false};
+    bool whole_desktop() const noexcept { return desktop_mode_.load() || gpu_desktop_.load(); }
     std::atomic<bool> desktop_hidden_{false};   // closed by the user, until an app opens or show_desktop()
     std::set<std::string> desktop_apps_;         // owners of the app windows in the last list (mu_)
     void apply_desktop_window(bool disconnected);   // caller holds mu_
@@ -185,7 +201,7 @@ public:
     // Files dropped from File Explorer onto a Mac app's window open in that app. Files on a
     // shared Windows drive are opened in place (~/Windows/C/...), so saving writes the Windows
     // file; anything else (network shares, sharing off) is copied to ~/Downloads first.
-    void open_dropped_files(uint64_t host_window_id, const std::vector<std::wstring>& paths);
+    void open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths);
     // Finder at the Windows drives (Settings > Files).
     void reveal_windows_drives();
 private:
@@ -195,8 +211,17 @@ public:
     void on_resize_drag(uint64_t window_id, int phase, int edge, int x, int y, int w, int h);
     // Keyboard focus left WSM's windows: release everything still held in the runtime.
     void on_focus_lost();
+    // A test's own server instead of kVncPort. Before start().
+    void set_vnc_port(uint16_t port) { vnc_port_ = port; }
+    // x and y of an on_mouse_move that says "the pointer left this window". A Wayland client hears
+    // nothing of a pointer outside its windows, so without it the menu bar strip goes by time.
+    static constexpr int32_t kPointerLeft = INT32_MIN;
 private:
     std::string ssh_base() const;
+    // A job of the streamer's own beside its threads. On Linux stop() waits for them.
+    void background(std::function<void()> job);
+    std::atomic<bool> stopping_{false};
+    uint16_t vnc_port_ = kVncPort;
     int scp(const std::string& from, const std::string& to, uint32_t timeout_ms) const;
 
     compositor::RootlessCompositor& compositor_;
@@ -294,9 +319,11 @@ private:
     std::mutex clip_mu_;
     std::string last_clip_;
     std::mutex sh_mu_;
+#ifdef _WIN32
     void* sh_proc_ = nullptr;   // persistent ssh + zsh -s
     void* sh_in_ = nullptr;
     void* sh_out_ = nullptr;
+#endif
     std::atomic<int64_t> last_raise_ms_{0};
     std::atomic<uint32_t> last_raise_pid_{0};
     std::atomic<uint32_t> suppressed_buttons_{0};
@@ -327,7 +354,51 @@ private:
     std::condition_variable in_cv_;
     std::deque<std::string> in_q_;
 
+#ifdef _WIN32
     void* watch_proc_ = nullptr;  // HANDLE of the ssh process
+#else
+    // ssh children other threads may end (stop, kick), and the VNC socket stop() shuts down.
+    using Child = std::shared_ptr<platform::Process>;
+    std::mutex proc_mu_;
+    Child sh_, watch_;            // persistent ssh + zsh -s; the window reporter (proc_mu_)
+    std::vector<std::string> ssh_argv(const std::string& command) const;
+    // Starts ssh with pipes and puts it in `slot`; null when it can't start or WSM is stopping.
+    Child spawn_guest(const std::string& command, Child& slot);
+    void end_child(Child& slot);  // kills and reaps it
+    void end_commands();
+    std::mutex jobs_mu_;
+    std::condition_variable jobs_cv_;
+    int jobs_ = 0;                // background() jobs still running (jobs_mu_)
+    void wait_for_jobs();
+
+    // Wayland tells a program only about keys, buttons and the pointer over its own windows, and
+    // nothing can be asked (no GetAsyncKeyState, no GetCursorPos). The state here comes from the
+    // events the compositor delivers. See window_streamer_linux.cpp.
+    std::set<uint32_t> host_keys_;        // VKs down (held_mu_)
+    uint32_t host_mods_seen_ = 0;         // modifier bits an event has confirmed since (held_mu_)
+    uint32_t host_buttons_ = 0;           // buttons down, bits as in held_buttons_ (held_mu_)
+    uint64_t button_window_[3]{};         // the window each went down in (held_mu_)
+    void note_host_modifiers(uint32_t modifiers, uint32_t except_vk = 0);
+    void note_host_key(const proto::InputKeyEvent& ev);
+    void note_host_button(const proto::InputMouseButtonEvent& ev);
+    void release_windows(const std::vector<uint32_t>& gone);   // these windows get no release any more
+    void release_after_focus_gone();                           // (mu_ held)
+    int64_t focus_gone_ms_ = 0;           // the focused window went at (mu_)
+    std::atomic<uint64_t> pending_focus_{0};
+    std::atomic<int64_t> pending_focus_ms_{0};
+    void run_pending_focus();
+    struct Pointer {
+        uint64_t window = 0;              // the window it was last over, 0 = none yet
+        int x = 0, y = 0;                 // points in it
+        int64_t ms = 0;                   // last event
+        bool up = false;                  // its last vertical movement went up
+        bool left = false;                // it left that window
+    };
+    std::mutex pointer_mu_;
+    Pointer pointer_;
+    void note_pointer(uint64_t window, int x, int y);
+    Pointer pointer() { std::lock_guard<std::mutex> lk(pointer_mu_); return pointer_; }
+#endif
     std::thread watch_thread_, capture_thread_, input_thread_, setup_thread_, menubar_thread_, dump_thread_;
 };
 

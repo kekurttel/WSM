@@ -43,6 +43,9 @@ struct ProvPlan {
     std::string fast_drive, fast_drive_kind;  // a faster drive with room for setup, if the chosen one is slow
     uint64_t fast_drive_free = 0;
     int minutes = 45;
+    // Linux: no installer image yet. WSM never downloads one there: the user chooses a
+    // macOS-*-offline-installer.img in setup or with `wsm setup --installer <file>`.
+    bool installer_required = false;
 };
 
 class Provisioner {
@@ -91,6 +94,8 @@ private:
 
     // helpers
     int reims(const std::string& args, std::string* out = nullptr) const;
+    void find_installer(ProvPlan& p) const;       // a complete image: reuse_installer, installer_path, macos_name
+    bool installer_required() const;
     bool vm_running() const;
     bool vm_process_alive() const;
     uint64_t runtime_free_bytes() const;

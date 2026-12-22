@@ -1,10 +1,16 @@
 #include "wsm/updater.hpp"
 #include "wsm/version.hpp"
+#include "wsm/platform/path.hpp"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
 #include <bcrypt.h>
+#else
+#include "wsm/platform/http.hpp"
+#endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -15,16 +21,23 @@
 namespace fs = std::filesystem;
 
 namespace wsm::runtime {
+using wsm::platform::np;
 namespace {
 
+#ifdef _WIN32
 constexpr const wchar_t* kHost = L"api.github.com";
 constexpr const wchar_t* kLatestPath = L"/repos/mxhm11cr/WSM/releases/latest";
 constexpr const char* kWingetId = "mxhm11cr.WSM";
+#else
+constexpr const char* kLatestUrl = "https://api.github.com/repos/mxhm11cr/WSM/releases/latest";
+constexpr const char* kReleasePages = "https://github.com/mxhm11cr/WSM/releases";
+#endif
 
 int64_t unix_now() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+#ifdef _WIN32
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -32,6 +45,7 @@ std::wstring widen(const std::string& s) {
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
 }
+#endif
 
 std::string jesc(const std::string& s) {
     std::string o;
@@ -42,6 +56,7 @@ std::string jesc(const std::string& s) {
     return o;
 }
 
+#ifdef _WIN32
 // HTTPS GET with redirects (release assets redirect to GitHub's object storage). Writes the
 // body to `file` when given, else returns it in `body`. Only https URLs are followed.
 bool https_get(const std::wstring& url, std::string* body, const std::wstring& file, uint64_t max_bytes, std::string& error) {
@@ -99,6 +114,7 @@ bool https_get(const std::wstring& url, std::string* body, const std::wstring& f
     WinHttpCloseHandle(session);
     return ok;
 }
+#endif
 
 std::string json_string_after(const std::string& json, const std::string& key, size_t from = 0, size_t* at = nullptr) {
     const std::string k = "\"" + key + "\"";
@@ -114,6 +130,7 @@ std::string json_string_after(const std::string& json, const std::string& key, s
     return json.substr(p + 1, e - p - 1);
 }
 
+#ifdef _WIN32
 bool sha256_file(const fs::path& file, std::string& hex) {
     BCRYPT_ALG_HANDLE alg = nullptr;
     BCRYPT_HASH_HANDLE hash = nullptr;
@@ -185,8 +202,34 @@ std::wstring system_cmd() {
     GetSystemDirectoryW(dir, MAX_PATH);
     return std::wstring(dir) + L"\\cmd.exe";
 }
+#endif
 
 } // namespace
+
+ReleaseAsset find_release_asset(const std::string& release_json, const std::string& prefix, const std::string& suffix) {
+    ReleaseAsset asset;
+    for (size_t from = 0;;) {
+        size_t at = 0;
+        const std::string url = json_string_after(release_json, "browser_download_url", from, &at);
+        if (url.empty()) break;
+        from = at + 1;
+        const std::string name = url.substr(url.find_last_of('/') + 1);
+        if (name.rfind(prefix, 0) != 0 || name.size() <= suffix.size() ||
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+        if (url.rfind("https://github.com/", 0) != 0) continue;
+        asset.url = url;
+        // Fields of the same asset come before browser_download_url.
+        const size_t asset_start = release_json.rfind("\"url\"", at);
+        const size_t size_at = release_json.rfind("\"size\":", at);
+        if (size_at != std::string::npos && (asset_start == std::string::npos || size_at > asset_start))
+            asset.size = std::strtoull(release_json.c_str() + size_at + 7, nullptr, 10);
+        size_t digest_at = 0;
+        const std::string digest = json_string_after(release_json, "digest", asset_start == std::string::npos ? 0 : asset_start, &digest_at);
+        if (digest_at < at && digest.rfind("sha256:", 0) == 0) asset.sha256 = digest.substr(7);
+        break;
+    }
+    return asset;
+}
 
 int compare_versions(const std::string& a, const std::string& b) {
     auto parts = [](const std::string& v) {
@@ -210,8 +253,8 @@ int compare_versions(const std::string& a, const std::string& b) {
 Updater::Updater(std::string wsm_root) : root_(std::move(wsm_root)) {
     st_.current = kWsmVersion;
     std::error_code ec;
-    st_.automatic = fs::exists(root_ + "\\runtime\\config\\auto-update", ec);
-    std::ifstream last(root_ + "\\runtime\\config\\update-checked");
+    st_.automatic = fs::exists(root_ + np("\\runtime\\config\\auto-update"), ec);
+    std::ifstream last(root_ + np("\\runtime\\config\\update-checked"));
     last >> st_.checked_at;
 }
 
@@ -231,23 +274,31 @@ std::string Updater::state_json() const {
       << (s.available ? "true" : "false") << ",\"checking\":" << (s.checking ? "true" : "false")
       << ",\"installing\":" << (s.installing ? "true" : "false") << ",\"automatic\":" << (s.automatic ? "true" : "false")
       << ",\"winget\":" << (s.winget ? "true" : "false") << ",\"checked_at\":" << s.checked_at
+#ifndef _WIN32
+      << ",\"page\":\"" << jesc(s.page) << "\",\"self_update\":" << (s.self_update ? "true" : "false")
+      << ",\"restart_needed\":" << (s.restart_needed ? "true" : "false")
+#endif
       << ",\"error\":\"" << jesc(s.error) << "\"}";
     return o.str();
 }
 
 void Updater::set_automatic(bool on) {
     std::error_code ec;
-    const std::string marker = root_ + "\\runtime\\config\\auto-update";
-    if (on) { fs::create_directories(root_ + "\\runtime\\config", ec); std::ofstream(marker) << "on\n"; }
+    const std::string marker = root_ + np("\\runtime\\config\\auto-update");
+    if (on) { fs::create_directories(root_ + np("\\runtime\\config"), ec); std::ofstream(marker) << "on\n"; }
     else fs::remove(marker, ec);
     std::lock_guard<std::mutex> l(mu_);
     st_.automatic = on;
 }
 
 bool Updater::detect_winget() const {
+#ifndef _WIN32
+    return false;
+#else
     std::string out;
     const int rc = run_capture(L"winget list --id " + widen(kWingetId) + L" -e --accept-source-agreements --disable-interactivity", out, 60000);
     return rc == 0 && out.find(kWingetId) != std::string::npos;
+#endif
 }
 
 void Updater::check_async() {
@@ -259,7 +310,21 @@ void Updater::check_async() {
 
 void Updater::check_now() {
     std::string body, error;
+#ifdef _WIN32
     const bool got = https_get(std::wstring(L"https://") + kHost + kLatestPath, &body, L"", 4u << 20, error);
+#else
+    const auto answer = platform::https_get(kLatestUrl, {"Accept: application/vnd.github+json"}, {}, 4u << 20);
+    const bool got = answer.ok;
+    body = answer.body;
+    if (answer.too_large) error = "GitHub's answer is larger than expected.";
+    else if (answer.status == 404) error = "No WSM release was found.";
+    else if (answer.status && answer.status != 200) error = "GitHub answered with HTTP " + std::to_string(answer.status) + ".";
+    else if (!got) error = "WSM couldn't reach GitHub. Check the internet connection. (" + answer.error + ")";
+#endif
+    finish_check(got, body, error);
+}
+
+void Updater::finish_check(bool got, const std::string& body, const std::string& error) {
     UpdateState next;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -267,7 +332,7 @@ void Updater::check_now() {
     }
     next.checking = false;
     next.checked_at = unix_now();
-    std::ofstream(root_ + "\\runtime\\config\\update-checked") << next.checked_at << "\n";
+    std::ofstream(root_ + np("\\runtime\\config\\update-checked")) << next.checked_at << "\n";
     if (!got) {
         next.error = error;
     } else {
@@ -275,29 +340,26 @@ void Updater::check_now() {
         while (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
         next.latest = tag;
         next.error.clear();
+#ifdef _WIN32
         // The Windows installer asset: WSM-Setup-<version>.exe.
-        next.installer_url.clear(); next.installer_size = 0; next.installer_sha256.clear();
-        for (size_t from = 0;;) {
-            size_t at = 0;
-            const std::string url = json_string_after(body, "browser_download_url", from, &at);
-            if (url.empty()) break;
-            from = at + 1;
-            const std::string name = url.substr(url.find_last_of('/') + 1);
-            if (name.rfind("WSM-Setup-", 0) != 0 || name.size() < 5 || name.substr(name.size() - 4) != ".exe") continue;
-            if (url.rfind("https://github.com/", 0) != 0) continue;
-            next.installer_url = url;
-            // Fields of the same asset come before browser_download_url.
-            const size_t asset_start = body.rfind("\"url\"", at);
-            const size_t size_at = body.rfind("\"size\":", at);
-            if (size_at != std::string::npos && (asset_start == std::string::npos || size_at > asset_start))
-                next.installer_size = std::strtoull(body.c_str() + size_at + 7, nullptr, 10);
-            size_t digest_at = 0;
-            const std::string digest = json_string_after(body, "digest", asset_start == std::string::npos ? 0 : asset_start, &digest_at);
-            if (digest_at < at && digest.rfind("sha256:", 0) == 0) next.installer_sha256 = digest.substr(7);
-            break;
-        }
+        const auto asset = find_release_asset(body, "WSM-Setup-", ".exe");
+#else
+        const auto asset = find_release_asset(body, "", "-x86_64.AppImage");
+#endif
+        next.installer_url = asset.url;
+        next.installer_size = asset.size;
+        next.installer_sha256 = asset.sha256;
+#ifdef _WIN32
         next.available = !tag.empty() && compare_versions(tag, next.current) > 0 && !next.installer_url.empty();
         if (next.available) next.winget = detect_winget();
+#else
+        // Known as soon as it is released: how it gets here is the package manager's business. An
+        // AppImage already replaced by this version only has to be started again.
+        next.available = !tag.empty() && compare_versions(tag, replaced_by_.empty() ? next.current : replaced_by_) > 0;
+        next.page = json_string_after(body, "html_url");
+        if (next.page.rfind(kReleasePages, 0) != 0) next.page = std::string(kReleasePages) + "/latest";
+        next.self_update = next.available && !running_appimage().empty() && !asset.url.empty() && !asset.sha256.empty();
+#endif
     }
     // Only what the check found: the fetch can take minutes, and meanwhile the user may have turned
     // automatic updates off or started an install, which a whole copy taken before it would undo.
@@ -308,6 +370,8 @@ void Updater::check_now() {
     st_.installer_sha256 = next.installer_sha256;
     st_.available = next.available;
     st_.winget = next.winget;
+    st_.page = next.page;
+    st_.self_update = next.self_update;
     st_.error = next.error;
     st_.checking = false;
     st_.checked_at = next.checked_at;
@@ -317,12 +381,16 @@ void Updater::tick(bool runtime_stopped) {
     UpdateState s = state();
     if (s.checking || s.installing) return;
     if (unix_now() - s.checked_at > 24 * 3600) { check_async(); return; }
+#ifndef _WIN32
+    if (!s.self_update) return;
+#endif
     if (s.available && s.automatic && runtime_stopped) {
         std::string error;
         install(error);
     }
 }
 
+#ifdef _WIN32   // the Linux host's is linux/appimage_update.cpp
 bool Updater::install(std::string& error) {
     UpdateState s;
     {   // Check and claim in one step: the daily tick and the Manager's button can both get here.
@@ -372,5 +440,6 @@ bool Updater::install(std::string& error) {
     }
     return true;
 }
+#endif
 
 } // namespace wsm::runtime

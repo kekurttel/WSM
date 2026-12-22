@@ -16,6 +16,8 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include "wsm/platform/path.hpp"
+#include "wsm/restore_points.hpp"
 
 namespace wsm::runtime {
 
@@ -43,6 +45,12 @@ public:
     // takes a 128 GB-sized image of ~25 GB of data down to roughly 10 GB. Minutes; keeps the
     // old file until the new one is complete and checked.
     bool compact(std::string& err, uint64_t* before_bytes = nullptr, uint64_t* after_bytes = nullptr);
+    // Restore points (reims-ctl snapshot). action: "take", "restore" (everything since is lost) or
+    // "delete"; macOS must be shut down. The disk keeps them inside itself, so compact() refuses
+    // while there are any: the rewritten disk would hold none.
+    bool restore_points(std::vector<RestorePoint>& out, std::string& err) const;
+    bool restore_point(const std::string& action, const std::string& name, std::string& err);
+    bool has_restore_points() const;
     // WSM's QEMU profile for this runtime ("1", "2-trial", "2", "2-ahci"; see apply_profile).
     std::string profile_state() const;
     // After a boot on a trial profile: keep it when macOS came up, else go back to SATA.
@@ -64,6 +72,17 @@ public:
     // ask_macos shuts macOS down over SSH first: the power button alone can wait forever on an
     // unsaved-document dialog, and QEMU is ended by force when macOS is still up after it.
     bool set_graphics(const std::string& mode, std::string& err, const std::function<void()>& ask_macos = {});
+    // GPU desktop mode (Linux; runtime\config\gpu-desktop): the engine shows the whole macOS desktop
+    // in its own window, drawn by the GPU, and WSM makes no windows for the Mac apps. True only while
+    // it can apply: macOS installed, with GPU acceleration.
+    bool gpu_desktop() const;
+    // VNC for other devices on the network, with the password in that file (off without it).
+    bool lan_vnc() const;
+    bool lan_vnc_open() const;   // the same without a password
+    std::string lan_vnc_password_file() const;
+    // Shuts macOS down first (ask_macos as in set_graphics); it applies at the next start. False, with
+    // the reason in `err`, without a desktop session the engine could open its window in.
+    bool set_gpu_desktop(bool on, std::string& err, const std::function<void()>& ask_macos = {});
     // A macOS 27 runtime (it keeps 26's OpenCore image for Recovery): GPU only.
     bool is_macos27() const;
     // Which of the two starts (opencore_switch.hpp). macOS must be shut down.
@@ -73,7 +92,7 @@ public:
     std::string qemu_log_tail(size_t bytes) const;
     // runtime\config\graphics-fallback.json: WSM chose VMware SVGA by itself, and why.
     void record_graphics_fallback(const std::string& reason) const;
-    std::string qmp_socket() const { return vm_dir_ + "\\qmp.sock"; }
+    std::string qmp_socket() const { return vm_dir_ + wsm::platform::np("\\qmp.sock"); }
     // Building macOS 27 (macos27_build.cpp): a temporary second disk, created empty and attached
     // (attach true) or detached and deleted (attach false). The runtime must be off.
     bool set_work_disk(bool attach, std::string& err);
@@ -92,5 +111,26 @@ private:
 };
 
 const char* rt_state_name(RtState s);
+
+// Linux: a package or upstream's install-ctl.sh can keep the runtime's QEMU outside the WSM folder
+// (<prefix>/lib/wsm/reims-ctl, ~/.local/share/reims-ctl). Links it into <root>/runtime/reims-ctl when
+// it is missing there. False, and what to install in `err`, when there are none
+// anywhere. On Windows they are always in the WSM folder: true.
+bool link_runtime_tools(const std::string& root, std::string& err);
+
+#ifndef _WIN32
+// Runs `reims-ctl <args>` for this WSM folder; the exit code, or -1 when it couldn't start (`output`
+// then says why). `on_output` gets everything printed so far, each time there is more.
+int run_reims_ctl(const std::string& root, const std::string& args, std::string& output,
+                  const std::function<void(const std::string&)>& on_output = {});
+// reims-ctl's path, "" when it isn't installed.
+std::string find_reims_ctl(const std::string& root);
+// Whether a program started from here can open a window: "" or what is missing. The engine only runs
+// without its window then, which nobody would see.
+std::string desktop_session_missing();
+// The folder of reims-ctl's list of VMs (vms.toml): this WSM folder's own, unless
+// REIMS_CTL_CONFIG_DIR names another.
+std::string reims_registry_dir(const std::string& root);
+#endif
 
 } // namespace wsm::runtime

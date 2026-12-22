@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+#ifdef _WIN32
 #include <windows.h>
 #include <mutex>
 
@@ -36,4 +38,18 @@ inline void stop_child_processes() {
     children_closing = true;
     if (children_job) TerminateJobObject(children_job, 0);
 }
+// One argument of a command string. Windows paths can't hold a double quote.
+inline std::string command_argument(const std::string& value) { return "\"" + value + "\""; }
 }
+#else
+#include "wsm/platform/process.hpp"
+
+namespace wsm::runtime {
+// platform/process.hpp keeps the list of owned children and starts them; here is only what wsmd
+// calls by name on both hosts.
+inline bool initialize_child_processes() { return true; }
+inline void stop_child_processes() { wsm::platform::stop_owned_processes(); }
+// One argument of a command string, quoted for run_line()/split_command_line().
+inline std::string command_argument(const std::string& value) { return wsm::platform::quote_argument(value); }
+}
+#endif

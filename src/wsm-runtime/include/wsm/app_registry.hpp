@@ -1,6 +1,9 @@
 #pragma once
 #include "wsm/paths.hpp"
 #include <cstdint>
+#ifndef _WIN32
+#include <filesystem>
+#endif
 #include <string>
 #include <vector>
 
@@ -44,9 +47,16 @@ std::string arch_to_string(BinaryArch a);
 // Inspects a macOS .app bundle (Info.plist + Mach-O binary) or standalone Mach-O executable
 bool inspect_macos_app(const std::string& path, AppBundleInfo& out, std::string& err);
 
+#ifndef _WIN32
+// Unpacks a .dmg, .pkg, .zip, .tar(.gz) ... into `out_dir` with bsdtar or 7-Zip. Nothing of it can land
+// outside: both refuse such paths, and symbolic links that lead out are removed afterwards. Returns
+// the tool's exit code, or 99 when neither is installed; `error` is for the user.
+int extract_archive(const std::filesystem::path& archive, const std::filesystem::path& out_dir, std::string& error);
+#endif
+
 class AppRegistry {
 public:
-    explicit AppRegistry(std::string storage_file = wsm::core::resolve_wsm_root() + "\\runtime\\config\\apps.json");
+    explicit AppRegistry(std::string storage_file = wsm::core::resolve_wsm_root() + wsm::core::np("\\runtime\\config\\apps.json"));
 
     bool load();
     bool save() const;

@@ -9,6 +9,8 @@
 //   configuration (under 27's it stops on the verbose text screen). A 27 runtime therefore keeps
 //   opencore-recovery.qcow2 (26's configuration) next to opencore.qcow2, and WSM points the VM at
 //   it for Recovery boots only.
+#include "wsm/qemu_extra_args.hpp"
+
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -244,9 +246,8 @@ inline AppsReport parse_apps_output(const std::string& out) {
 
 // QEMU options that attach the work disk as a second virtio disk (macOS formats it "WSMWork").
 inline std::string work_disk_extra_args(const std::string& qcow2_path) {
-    std::string p;
-    for (char c : qcow2_path) { if (c == '\\') c = '/'; p += c; if (c == ',') p += ','; }
-    return "-drive 'file=" + p + ",if=none,id=wsmwork,format=qcow2,cache=writeback' -device virtio-blk-pci,drive=wsmwork";
+    return "-drive " + qemu_extra_arg("file=" + qemu_option_path(qcow2_path) + ",if=none,id=wsmwork,format=qcow2,cache=writeback") +
+           " -device virtio-blk-pci,drive=wsmwork";
 }
 
 inline std::string build_json_escape(const std::string& s) {

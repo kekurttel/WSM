@@ -7,6 +7,7 @@
 //   wsmlaunch.exe <bundle-id>          open an installed Mac app
 //   wsmlaunch.exe --install <file>     install a .dmg/.pkg/.zip/.app (Explorer double-click)
 //   wsmlaunch.exe --background         start WSM's service at sign-in (warms the runtime)
+#ifdef _WIN32   // the Linux host's is linux/wsm_app_launcher_main.cpp
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -217,3 +218,4 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     return 0;
 }
+#endif

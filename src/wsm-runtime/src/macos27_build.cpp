@@ -5,8 +5,15 @@
 #include "wsm/runtime_host.hpp"
 #include "wsm/window_streamer.hpp"
 
+#include "wsm/paths.hpp"
+#include "wsm/platform/system.hpp"
+
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
+#else
+#include "wsm/platform/dirs.hpp"
+#endif
 
 #include <chrono>
 #include <filesystem>
@@ -16,6 +23,10 @@
 namespace fs = std::filesystem;
 
 namespace wsm::runtime {
+
+using wsm::core::np;
+using wsm::platform::sleep_ms;
+
 namespace {
 
 std::string read_text(const std::string& path) {
@@ -62,7 +73,7 @@ Macos27Builder::~Macos27Builder() {
 }
 
 std::string Macos27Builder::config(const std::string& name) const {
-    return root_ + "\\runtime\\config\\" + name;
+    return root_ + np("\\runtime\\config\\") + name;
 }
 
 void Macos27Builder::save(const std::string& step, const std::string& state, const std::string& err) {
@@ -143,9 +154,9 @@ void Macos27Builder::run(int from) {
                 streamer_.guest_exec(std::string("sudo -n bash ~/") + kGuestDir + "/" + kBuildScript + " log " + s.id, &out, 60000);
                 if (!out.empty()) {
                     std::error_code dec;
-                    fs::create_directories(root_ + "\\logs\\macos27", dec);
+                    fs::create_directories(root_ + np("\\logs\\macos27"), dec);
                     const std::string tail = out.size() > (2u << 20) ? out.substr(out.size() - (2u << 20)) : out;
-                    std::ofstream(root_ + "\\logs\\macos27\\" + s.id + ".log", std::ios::binary | std::ios::trunc)
+                    std::ofstream(root_ + np("\\logs\\macos27\\") + s.id + ".log", std::ios::binary | std::ios::trunc)
                         << "Saved " << wsm::core::log_timestamp() << " after the step failed: " << err << "\n\n" << tail;
                 }
             }
@@ -170,7 +181,7 @@ bool Macos27Builder::wait_ssh(int minutes, std::string* version) {
             if (version) *version = trim(v);
             return true;
         }
-        Sleep(10000);
+        sleep_ms(10000);
     }
     return false;
 }
@@ -189,7 +200,7 @@ bool Macos27Builder::copy_scripts(std::string& err) {
         return false;
     }
     for (const auto& f : kGuestFiles) {
-        const std::string local = root_ + "\\src\\wsm-guest\\" + f[0] + "\\" + f[1];
+        const std::string local = wsm::core::wsm_asset(root_, std::string("src/wsm-guest/") + f[0] + "/" + f[1]);
         if (!fs::exists(local)) { err = std::string("WSM's file ") + f[1] + " is missing; reinstall WSM."; return false; }
         if (!streamer_.copy_to_guest(local, std::string(kGuestDir) + "/" + f[1])) {
             err = std::string("WSM couldn't copy ") + f[1] + " into macOS.";
@@ -222,7 +233,7 @@ bool Macos27Builder::guest_step(int index, std::string& err) {
                 err = "macOS didn't run WSM's build script (" + trim(out).substr(0, 160) + ").";
                 return false;
             }
-            Sleep(30000);
+            sleep_ms(30000);
             wait_ssh(15, nullptr);
             continue;
         }
@@ -241,7 +252,7 @@ bool Macos27Builder::guest_step(int index, std::string& err) {
         // Started or already running in the background: poll its status.
         for (;;) {
             if (now_s() > until) { err = "The step took far longer than expected."; return false; }
-            Sleep(30000);
+            sleep_ms(30000);
             std::string st;
             if (streamer_.guest_exec(script + "status " + s.id, &st, 60000) != 0 && st.empty()) {
                 set_detail("Waiting for macOS to answer");
@@ -295,7 +306,7 @@ void Macos27Builder::write_switch_state(bool is26, const std::string& version) {
     std::ofstream(config("macos27.json"), std::ios::trunc)
         << "{\"checked\":true,\"macos27\":" << (is26 ? "false" : "true") << ",\"version\":\"" << build_json_escape(version)
         << "\",\"has26\":true,\"frees_mb\":0,\"removed\":false,\"recovery_kept\":false,\"recovery_file\":"
-        << (fs::exists(runtime_.vm_dir() + "\\" + kRecoveryOpenCore) ? "true" : "false") << ",\"error\":\"\"}\n";
+        << (fs::exists(runtime_.vm_dir() + np("\\") + kRecoveryOpenCore) ? "true" : "false") << ",\"error\":\"\"}\n";
 }
 
 // Asked over SSH first (the power button alone can wait on a dialog nobody sees). Never by force.
@@ -407,7 +418,7 @@ void Macos27Builder::run_apps() {
     const int64_t until = now_s() + 6 * 3600;
     int silent = 0;
     while (now_s() < until) {
-        Sleep(10000);
+        sleep_ms(10000);
         out.clear();
         streamer_.guest_exec(script + "status", &out, 60000);
         const AppsReport p = parse_apps_output(out);
@@ -427,11 +438,15 @@ void Macos27Builder::run_apps() {
 }
 
 void Macos27Builder::offer_windows_ipsw() {
+#ifdef _WIN32
     PWSTR p = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &p)) && p) dir = p;
     CoTaskMemFree(p);
     if (dir.empty()) return;
+#else
+    const fs::path dir = wsm::platform::user_dir("DOWNLOAD");
+#endif
     std::error_code ec;
     const fs::path file = fs::path(dir) / kIpswName;
     if (fs::file_size(file, ec) != kIpswBytes || ec) return;
@@ -442,7 +457,11 @@ void Macos27Builder::offer_windows_ipsw() {
     if (streamer_.guest_exec("sudo -n test \"$(sudo -n stat -f %z /Volumes/WSMWork/laydown/" + name + ")\" = " + std::to_string(kIpswBytes), nullptr, 30000) == 0) return;
     if (streamer_.guest_exec("test \"$(stat -f %z " + in + "/" + name + ")\" = " + std::to_string(kIpswBytes), nullptr, 30000) == 0) return;
     if (streamer_.guest_exec("sudo -n mkdir -p " + in + " && sudo -n chown wsm " + in, nullptr, 30000) != 0) return;
+#ifdef _WIN32
     set_detail("Copying macOS 27 from Windows' Downloads folder");
+#else
+    set_detail("Copying macOS 27 from this PC's Downloads folder");
+#endif
     streamer_.copy_to_guest(local, in + "/" + name);   // checked by size, then by SHA-256, in macOS
 }
 
@@ -458,7 +477,7 @@ bool Macos27Builder::host_step(const std::string& id, std::string& err) {
         std::error_code ec;
         const auto space = fs::space(vm_dir, ec);
         uint64_t have = ec ? 0 : space.available;
-        if (runtime_.has_work_disk()) have += fs::file_size(vm_dir + "\\" + kWorkDisk, ec);
+        if (runtime_.has_work_disk()) have += fs::file_size(vm_dir + np("\\") + kWorkDisk, ec);
         if (have < kBuildFreeGiB << 30) {
             err = "macOS 27 needs about " + std::to_string(kBuildFreeGiB) + " GB free on the runtime's drive (" +
                   std::to_string(have >> 30) + " GB free).";
@@ -478,17 +497,17 @@ bool Macos27Builder::host_step(const std::string& id, std::string& err) {
         if (!runtime_.shutdown(err)) return false;
         // 26's OpenCore configuration, kept for Recovery: activation makes 27's the active one.
         std::error_code ec;
-        const std::string rec = vm_dir + "\\" + kRecoveryOpenCore;
+        const std::string rec = vm_dir + np("\\") + kRecoveryOpenCore;
         // After a GPU driver update the one in use is reims-ctl's raw opencore.img, and the qcow2 is
         // older: keep the one in use as well. It is the one 26 starts with again.
         const std::string active = toml_opencore(read_vm_toml(vm_dir));
-        if (opencore_is_raw(active) && fs::exists(vm_dir + "\\" + active) && active != "opencore-26.img" &&
-            !copy_whole(vm_dir + "\\" + active, vm_dir + "\\opencore-26.img")) {
+        if (opencore_is_raw(active) && fs::exists(vm_dir + np("\\") + active) && active != "opencore-26.img" &&
+            !copy_whole(vm_dir + np("\\") + active, vm_dir + np("\\opencore-26.img"))) {
             err = "WSM couldn't keep a copy of macOS 26's start-up files."; return false;
         }
         if (!fs::exists(rec)) {
             const std::string from = active.empty() || opencore_is_raw(active) ? "opencore.qcow2" : active;
-            fs::copy_file(vm_dir + "\\" + from, rec, ec);
+            fs::copy_file(vm_dir + np("\\") + from, rec, ec);
             if (ec) { err = "WSM couldn't keep a copy of macOS 26's start-up files."; return false; }
         }
         if (!runtime_.set_work_disk(true, err)) return false;
@@ -518,7 +537,7 @@ bool Macos27Builder::host_step(const std::string& id, std::string& err) {
         set_detail("Tuning macOS 27");
         std::string out;
         streamer_.guest_exec("sudo -n bash /Library/WSM/wsm27-tune.sh", &out, 30 * 60000);
-        std::ofstream(root_ + "\\logs\\macos27-tune.log", std::ios::trunc) << out;
+        std::ofstream(root_ + np("\\logs\\macos27-tune.log"), std::ios::trunc) << out;
         set_detail("Removing the work disk");
         streamer_.guest_exec("sudo -n shutdown -h now", nullptr, 15000);
         if (!runtime_.shutdown(err)) return false;
@@ -526,7 +545,7 @@ bool Macos27Builder::host_step(const std::string& id, std::string& err) {
         std::ofstream(config("macos27.json"), std::ios::trunc)
             << "{\"checked\":true,\"macos27\":true,\"version\":\"" << build_json_escape(version)
             << "\",\"has26\":true,\"frees_mb\":0,\"removed\":false,\"recovery_kept\":false,\"recovery_file\":"
-            << (fs::exists(vm_dir + "\\" + kRecoveryOpenCore) ? "true" : "false") << ",\"error\":\"\"}\n";
+            << (fs::exists(vm_dir + np("\\") + kRecoveryOpenCore) ? "true" : "false") << ",\"error\":\"\"}\n";
         std::string e2;
         runtime_.ensure_running(e2);
         return true;

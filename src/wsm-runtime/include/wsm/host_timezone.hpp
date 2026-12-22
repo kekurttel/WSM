@@ -1,7 +1,12 @@
 #pragma once
 // macOS gets this PC's time zone. Setup leaves it on US Pacific time, and macOS's own "set
 // automatically" finds no location in a virtual Mac, so its clock was hours off everywhere else.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "wsm/platform/system.hpp"
+#include <filesystem>
+#endif
 #include <string>
 #include <string_view>
 
@@ -15,6 +20,7 @@ inline bool valid_timezone_name(std::string_view name) {
     return true;
 }
 
+#ifdef _WIN32
 // The IANA name of a Windows zone ("SE Asia Standard Time") in a country ("TH"; may be empty).
 // Empty when Windows has no ICU (before 1903) or doesn't know the zone.
 inline std::string iana_timezone(const std::wstring& windows_zone, const std::string& country) {
@@ -42,6 +48,48 @@ inline std::string host_timezone() {
         for (int i = 0; i < 2; ++i) country += static_cast<char>(geo[i]);
     return iana_timezone(tz.TimeZoneKeyName, country);
 }
+#else
+// The zone named by a file or link under a zoneinfo folder ("../usr/share/zoneinfo/Asia/Tokyo"),
+// or by the name itself. Empty for a file elsewhere: its rules have no name to give macOS.
+inline std::string zone_of_path(std::string path) {
+    static const std::string folder = "zoneinfo/";
+    if (const auto at = path.rfind(folder); at != std::string::npos) path.erase(0, at + folder.size());
+    else if (!path.empty() && (path.front() == '/' || path.front() == '.')) return {};
+    for (const std::string prefix : {"posix/", "right/"})
+        if (path.rfind(prefix, 0) == 0) path.erase(0, prefix.size());
+    return valid_timezone_name(path) ? path : std::string();
+}
+
+// The IANA name of this PC's zone, from what the C library and systemd's timedated go by: $TZ, then
+// /etc/localtime (a link into zoneinfo), then /etc/timezone (Debian, and where localtime is a copy).
+// `etc` is that folder, `tz` is $TZ's value. Empty for a rule without a name ("CET-1CEST").
+inline std::string linux_timezone(const std::string& tz, const std::filesystem::path& etc) {
+    if (!tz.empty()) {
+        std::string name = tz.front() == ':' ? tz.substr(1) : tz;
+        std::error_code ec;
+        if (const std::string zone = zone_of_path(name);
+            !zone.empty() && (zone.find('/') != std::string::npos || zone == "UTC" || zone == "GMT" ||
+                              std::filesystem::is_regular_file("/usr/share/zoneinfo/" + zone, ec)))
+            return zone;
+    }
+    std::error_code ec;
+    std::string link = std::filesystem::read_symlink(etc / "localtime", ec).string();
+    if (!ec) {
+        if (const std::string zone = zone_of_path(link); !zone.empty() && link.find("zoneinfo/") != std::string::npos) return zone;
+        // A link to another link (NixOS and others): where it ends.
+        link = std::filesystem::canonical(etc / "localtime", ec).string();
+        if (!ec && link.find("zoneinfo/") != std::string::npos)
+            if (const std::string zone = zone_of_path(link); !zone.empty()) return zone;
+    }
+    std::string name = wsm::platform::read_text((etc / "timezone").string());
+    name = name.substr(0, name.find_first_of("\r\n"));
+    while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+    if (const std::string zone = zone_of_path(name); !zone.empty()) return zone;
+    // localtime(5): without the file the zone is UTC.
+    return std::filesystem::symlink_status(etc / "localtime", ec).type() == std::filesystem::file_type::not_found ? "UTC" : std::string();
+}
+inline std::string host_timezone() { return linux_timezone(wsm::platform::env("TZ"), "/etc"); }
+#endif
 
 // Sets it inside macOS, once per zone: a zone the user picks in macOS stays until Windows' own
 // zone changes. Empty when there is nothing safe to run.

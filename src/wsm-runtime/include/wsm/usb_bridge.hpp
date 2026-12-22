@@ -10,7 +10,12 @@
 // iPhones and iPads connect by themselves while macOS runs, as they do on a Mac; Disconnect in
 // Settings keeps that one with Windows until it is unplugged. Bluetooth adapters stay manual:
 // Windows loses the adapter while macOS has it.
+//
+// On Linux this PC's own usbmuxd takes an iPhone within a second of it being plugged in, and QEMU
+// can't take it back (usb_device_problem in usb_passthrough.hpp): the list then says so, and the
+// device connects by itself once it is free.
 #include "wsm/usb_passthrough.hpp"
+#include "wsm/paths.hpp"
 #include "wsm/qmp_unix.hpp"
 
 #include <fstream>
@@ -46,7 +51,15 @@ public:
             out << "{\"bus\":" << d.bus << ",\"address\":" << d.address << ",\"product\":" << d.product
                 << ",\"vendor\":" << d.vendor << ",\"kind\":\"" << (d.bluetooth ? "bluetooth" : "apple") << "\""
                 << ",\"auto\":" << (is_ios_device(d) ? "true" : "false")
-                << ",\"attached\":" << (attached_.count(key(d, devices)) ? "true" : "false") << '}';
+                << ",\"attached\":" << (attached_.count(key(d, devices)) ? "true" : "false");
+#ifndef _WIN32
+            // Claimed by QEMU itself once attached.
+            const std::string problem = attached_.count(key(d, devices)) ? std::string() : usb_device_problem(d);
+            out << ",\"problem\":\"";
+            for (char c : problem) { if (c == '"' || c == '\\') out << '\\'; out << c; }
+            out << '"';
+#endif
+            out << '}';
         }
         out << "]}";
         return out.str();
@@ -93,6 +106,7 @@ public:
         for (const auto& d : devices) {
             const std::string k = key(d, devices);
             if (!is_ios_device(d) || attached_.count(k) || manual_off_.count(k)) continue;
+            if (!usb_device_problem(d).empty()) continue;   // not a refusal: it may be free the next time
             auto& tries = failures_[k];
             if (tries >= 3) continue;   // a device QEMU keeps refusing: Settings says why
             std::string error;
@@ -102,13 +116,13 @@ public:
     }
 
 private:
-    std::string qmp_path() const { return root_ + "\\runtime\\reims-ctl\\vms\\wsm-default\\qmp.sock"; }
+    std::string qmp_path() const { return root_ + wsm::core::np("\\runtime\\reims-ctl\\vms\\wsm-default\\qmp.sock"); }
     bool setup_running() const {
-        std::ifstream f(root_ + "\\runtime\\config\\setup-running");
+        std::ifstream f(root_ + wsm::core::np("\\runtime\\config\\setup-running"));
         return f.good();
     }
     void refresh_pid() {
-        std::ifstream f(root_ + "\\runtime\\reims-ctl\\vms\\wsm-default\\qemu.pid", std::ios::binary);
+        std::ifstream f(root_ + wsm::core::np("\\runtime\\reims-ctl\\vms\\wsm-default\\qemu.pid"), std::ios::binary);
         std::string pid((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         // QMP devices last only for one QEMU process.
         if (pid != pid_) { attached_.clear(); failures_.clear(); pid_ = pid; }
@@ -124,6 +138,8 @@ private:
         return k;
     }
     bool attach_locked(const UsbAppleDevice& d, const std::vector<UsbAppleDevice>& all, std::string& error) {
+        error = usb_device_problem(d);
+        if (!error.empty()) return false;
         const std::string k = key(d, all);
         const std::string qid = "wsmusb_" + std::to_string(d.vendor) + "_" + std::to_string(d.product) + "_" +
                                 std::to_string(d.bus) + "_" + std::to_string(d.address);
@@ -135,8 +151,12 @@ private:
         const bool ok = qmp.execute("{\"execute\":\"device_add\",\"arguments\":{" + args + "}}", result, 10000) &&
                         result.find("\"return\"") != std::string::npos;
         if (!ok) {
+#ifdef _WIN32
             error = "Could not connect the device. Windows may be using it (close iTunes, Apple Devices or 3uTools "
                     "on Windows), or UsbDk isn't installed.";
+#else
+            error = "Could not connect the device. QEMU refused it: it may be in use, or this QEMU was built without USB support.";
+#endif
             return false;
         }
         attached_[k] = qid;

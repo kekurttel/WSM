@@ -11,6 +11,10 @@
 // Order of writes: the parked copy is complete before vm.toml names the other image, and vm.toml
 // is replaced in one step. A crash at any point leaves a vm.toml that names a whole image.
 #include "wsm/macos27.hpp"
+#include "wsm/platform/path.hpp"
+#ifndef _WIN32
+#include "wsm/sparse_copy.hpp"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -19,6 +23,8 @@
 #include <system_error>
 
 namespace wsm::runtime {
+
+using wsm::platform::np;
 
 inline constexpr const char* kMacos26Active = "macos26-active";   // in the VM's folder: 27's runtime runs 26
 
@@ -66,7 +72,7 @@ inline std::string toml_with_opencore(const std::string& toml, const std::string
 }
 
 inline std::string read_vm_toml(const std::string& vm_dir) {
-    std::ifstream f(vm_dir + "\\vm.toml", std::ios::binary);
+    std::ifstream f(vm_dir + np("\\vm.toml"), std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
@@ -75,14 +81,14 @@ inline bool macos26_active(const std::string& vm_dir) {
     const std::string file = toml_opencore(read_vm_toml(vm_dir));
     if (file.rfind("opencore-27", 0) == 0) return false;
     if (file.rfind("opencore-26", 0) == 0) return true;
-    return std::filesystem::exists(vm_dir + "\\" + kMacos26Active);   // reims-ctl renamed 26's image since
+    return std::filesystem::exists(vm_dir + np("\\") + kMacos26Active);   // reims-ctl renamed 26's image since
 }
 
 // The kept image of a system ("26" or "27"), or "". Raw first: reims-ctl only turns qcow2 into raw.
 inline std::string kept_opencore(const std::string& vm_dir, const std::string& system) {
     for (const char* ext : {".img", ".qcow2"})
-        if (std::filesystem::exists(vm_dir + "\\opencore-" + system + ext)) return "opencore-" + system + ext;
-    if (system == "26" && std::filesystem::exists(vm_dir + "\\" + kRecoveryOpenCore)) return kRecoveryOpenCore;
+        if (std::filesystem::exists(vm_dir + np("\\opencore-") + system + ext)) return "opencore-" + system + ext;
+    if (system == "26" && std::filesystem::exists(vm_dir + np("\\") + kRecoveryOpenCore)) return kRecoveryOpenCore;
     return {};
 }
 
@@ -91,7 +97,11 @@ inline bool copy_whole(const std::string& from, const std::string& to) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const std::string tmp = to + ".tmp";
+#ifdef _WIN32
     fs::copy_file(from, tmp, fs::copy_options::overwrite_existing, ec);
+#else
+    if (!copy_file_sparse(from, tmp)) ec = std::make_error_code(std::errc::io_error);
+#endif
     if (!ec) fs::rename(tmp, to, ec);
     if (!ec) return true;
     std::error_code ignored;
@@ -104,31 +114,31 @@ inline bool copy_whole(const std::string& from, const std::string& to) {
 inline bool switch_opencore(const std::string& vm_dir, bool to26, std::string& err) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const std::string marker = vm_dir + "\\" + kMacos26Active;
+    const std::string marker = vm_dir + np("\\") + kMacos26Active;
     if (macos26_active(vm_dir) == to26) return true;
     const std::string toml = read_vm_toml(vm_dir), active = toml_opencore(toml);
     const std::string now = to26 ? "27" : "26", then = to26 ? "26" : "27";
-    if (active.empty() || active.find_first_of("\\/:") != std::string::npos || !fs::exists(vm_dir + "\\" + active)) {
+    if (active.empty() || active.find_first_of("\\/:") != std::string::npos || !fs::exists(vm_dir + np("\\") + active)) {
         err = "WSM couldn't read which start-up files macOS uses."; return false;
     }
     std::string next = kept_opencore(vm_dir, then);
     if (next.empty()) { err = "macOS " + then + "'s start-up files aren't there."; return false; }
     if (next == kRecoveryOpenCore) {   // stays as it is: reims-ctl may change the one that starts
-        if (!copy_whole(vm_dir + "\\" + next, vm_dir + "\\opencore-26.qcow2")) {
+        if (!copy_whole(vm_dir + np("\\") + next, vm_dir + np("\\opencore-26.qcow2"))) {
             err = "WSM couldn't copy macOS 26's start-up files."; return false;
         }
         next = "opencore-26.qcow2";
     }
     const std::string parked = "opencore-" + now + (opencore_is_raw(active) ? ".img" : ".qcow2");
-    if (active != parked && !copy_whole(vm_dir + "\\" + active, vm_dir + "\\" + parked)) {
+    if (active != parked && !copy_whole(vm_dir + np("\\") + active, vm_dir + np("\\") + parked)) {
         err = "WSM couldn't keep a copy of macOS " + now + "'s start-up files."; return false;
     }
     // An older raw image of this system would be taken before the qcow2 one just kept.
-    if (!opencore_is_raw(parked) && fs::exists(vm_dir + "\\opencore-" + now + ".img")) {
-        fs::rename(vm_dir + "\\opencore-" + now + ".img", vm_dir + "\\opencore-" + now + ".older", ec);
+    if (!opencore_is_raw(parked) && fs::exists(vm_dir + np("\\opencore-") + now + ".img")) {
+        fs::rename(vm_dir + np("\\opencore-") + now + ".img", vm_dir + np("\\opencore-") + now + ".older", ec);
         if (ec) { err = "WSM couldn't set an older start-up file aside."; return false; }
     }
-    const std::string text = toml_with_opencore(toml, next), tmp = vm_dir + "\\vm.toml.tmp";
+    const std::string text = toml_with_opencore(toml, next), tmp = vm_dir + np("\\vm.toml.tmp");
     if (text.empty()) { err = "WSM couldn't change which macOS starts."; return false; }
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
@@ -136,12 +146,12 @@ inline bool switch_opencore(const std::string& vm_dir, bool to26, std::string& e
         o.close();
         if (!o) { err = "WSM couldn't write the runtime's settings."; return false; }
     }
-    fs::rename(tmp, vm_dir + "\\vm.toml", ec);
+    fs::rename(tmp, vm_dir + np("\\vm.toml"), ec);
     if (ec) { err = "WSM couldn't write the runtime's settings."; return false; }
     if (to26) std::ofstream(marker, std::ios::trunc) << "26\n";
     else fs::remove(marker, ec);
     // Its copy is kept; reims-ctl wants no opencore.img here that vm.toml doesn't name.
-    if (active == "opencore.img") fs::remove(vm_dir + "\\" + active, ec);
+    if (active == "opencore.img") fs::remove(vm_dir + np("\\") + active, ec);
     return true;
 }
 

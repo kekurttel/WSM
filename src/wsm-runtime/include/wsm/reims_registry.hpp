@@ -1,5 +1,7 @@
 #pragma once
+#ifdef _WIN32
 #include <cwchar>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -16,6 +18,17 @@ inline bool should_isolate_reims_registry(const std::filesystem::path& root) {
     return !std::filesystem::exists(root / "runtime" / "reims-ctl" / "vms" / "wsm-default" / "vm.toml", ec) && !ec;
 }
 
+// The same folder, as this system compares paths.
+inline bool same_vm_folder(const std::filesystem::path& a, const std::filesystem::path& b) {
+#ifdef _WIN32
+    return _wcsicmp(a.lexically_normal().c_str(), b.lexically_normal().c_str()) == 0;
+#else
+    // Where the storage folder is a link, reims-ctl may have written the folder it leads to.
+    std::error_code e1, e2;
+    return a.lexically_normal() == b.lexically_normal() ||
+           (std::filesystem::weakly_canonical(a, e1) == std::filesystem::weakly_canonical(b, e2) && !e1 && !e2);
+#endif
+}
 // reims-ctl's list (vms.toml) names `vm` at exactly `vm_dir`, whose vm.toml is gone: reims-ctl
 // calls that VM broken and refuses to create it again, so setup stopped at 2 % on every try (#303).
 // Anything else (another folder, a drive that isn't there) isn't this installation's to clear.
@@ -29,8 +42,7 @@ inline bool registration_is_stale(const std::filesystem::path& registry, const s
     std::string line, name, dir;
     auto matches = [&] {
         return name == vm && !dir.empty() &&
-               _wcsicmp(fs::path(std::u8string(dir.begin(), dir.end())).lexically_normal().c_str(),
-                        vm_dir.lexically_normal().c_str()) == 0;
+               same_vm_folder(fs::path(std::u8string(dir.begin(), dir.end())), vm_dir);
     };
     // The quoted value of `key = "..."` or `key = '...'`, the two ways reims-ctl writes one.
     auto value = [&line](const char* key) {

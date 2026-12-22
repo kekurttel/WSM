@@ -1,12 +1,14 @@
 #include "wsm/shell_integration.hpp"
 #include "wsm/paths.hpp"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
 #include <objbase.h>
 #include <wrl/client.h>
 #include <propkey.h>
 #include <propvarutil.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -15,10 +17,12 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "propsys.lib")
+#endif
 
 namespace wsm::runtime {
 
@@ -31,6 +35,7 @@ uint32_t read_be32(const uint8_t* p) noexcept {
            static_cast<uint32_t>(p[3]);
 }
 
+#ifdef _WIN32
 std::wstring utf8_to_wide(const std::string& s) {
     if (s.empty()) return {};
     int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
@@ -60,6 +65,7 @@ bool set_hkcu_string(const std::string& subkey, const std::string& val_name, con
     RegCloseKey(hKey);
     return rc == ERROR_SUCCESS;
 }
+#endif
 
 } // namespace
 
@@ -129,6 +135,12 @@ bool convert_icns_to_ico(const std::string& icns_path, const std::string& ico_ou
     return true;
 }
 
+bool start_menu_folder_enabled() {
+    std::error_code ec;
+    return std::filesystem::exists(wsm::core::resolve_wsm_root() + wsm::core::np("\\runtime\\config\\start-menu-folder"), ec);
+}
+
+#ifdef _WIN32   // the Linux host's shortcuts are in linux/desktop_entries.cpp
 namespace {
 
 std::wstring launcher_exe_path() {
@@ -238,11 +250,6 @@ bool create_app_shortcuts_in(const std::string& app_name, const std::string& bun
     return ok;
 }
 
-bool start_menu_folder_enabled() {
-    std::error_code ec;
-    return std::filesystem::exists(wsm::core::resolve_wsm_root() + "\\runtime\\config\\start-menu-folder", ec);
-}
-
 bool create_app_start_menu_shortcut(const std::string& app_name,
                                     const std::string& bundle_id,
                                     const std::string& ico_path,
@@ -301,5 +308,6 @@ bool register_windows_shell_associations(const std::string& wsm_exe_path, std::s
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;
 }
+#endif
 
 } // namespace wsm::runtime

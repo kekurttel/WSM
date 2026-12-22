@@ -25,6 +25,12 @@ inline std::string blocked_by_windows_text(const std::string& out) {
     return {};
 }
 
+#ifdef _WIN32
+inline constexpr const char* kDiskFullCode = "os error 112";   // ERROR_DISK_FULL
+#else
+inline constexpr const char* kDiskFullCode = "os error 28";    // ENOSPC (112 is "host is down" here)
+#endif
+
 inline std::string create_failure_text(const std::string& out) {
     if (auto blocked = blocked_by_windows_text(out); !blocked.empty()) return blocked;
     const bool unreachable = output_has(out, "timeout") || output_has(out, "connection refused") ||
@@ -37,7 +43,7 @@ inline std::string create_failure_text(const std::string& out) {
     if (unreachable && (output_has(out, "github.com") || output_has(out, "OpenCore")))
         return "WSM couldn't download OpenCore from GitHub (github.com). Check the internet connection, or connect "
                "through a VPN if this network blocks GitHub, then try again. The macOS download is kept.";
-    if (output_has(out, "No space left") || output_has(out, "not enough space") || output_has(out, "os error 112"))
+    if (output_has(out, "No space left") || output_has(out, "not enough space") || output_has(out, kDiskFullCode))
         return "The runtime's drive is full. Free some space or choose another storage location, then try again. "
                "Downloaded parts are kept.";
     if (unreachable)

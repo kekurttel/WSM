@@ -1,7 +1,15 @@
 #include "wsm/runtime_storage.hpp"
+#include "wsm/event_log.hpp"
+#include "wsm/platform/path.hpp"
+#include "wsm/platform/system.hpp"
+#ifdef _WIN32
 #include <windows.h>
 #include <winioctl.h>
+#else
+#include "wsm/ssh_private_key.hpp"
+#endif
 #include <fstream>
+#include <stdexcept>
 #include <vector>
 #include <cstring>
 #include <cctype>
@@ -11,7 +19,46 @@
 
 namespace wsm::runtime {
 namespace fs = std::filesystem;
+#ifndef _WIN32
+namespace detail {   // linux/runtime_storage.cpp
+std::string storage_folder_problem(const fs::path& folder);
+bool holds_sockets(const fs::path& folder);
+bool drive_away(const fs::path& target, const std::string& mount);
+}
+#endif
 namespace {
+#ifndef _WIN32
+// `link`, an empty folder, becomes a link to `target`.
+bool junction(const fs::path& link, const fs::path& target) {
+    std::error_code ec;
+    fs::remove(link, ec);
+    if (ec) return false;
+    fs::create_directory_symlink(fs::absolute(target), link, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    fs::create_directory(link, ignored);
+    return false;
+}
+bool is_link(const fs::path& path) {
+    std::error_code ec;
+    return fs::is_symlink(path, ec);
+}
+bool empty_plain_directory(const fs::path& path) {
+    std::error_code ec;
+    if (fs::symlink_status(path, ec).type() == fs::file_type::not_found) return true;
+    return !is_link(path) && fs::is_directory(path) && fs::is_empty(path);
+}
+bool reachable(const fs::path& path) {
+    std::error_code ec;
+    return fs::is_directory(path, ec);
+}
+// A link or an empty folder, never what a link leads to or a folder's files.
+bool remove_link(const fs::path& path) {
+    std::error_code ec;
+    return fs::remove(path, ec) && !ec;
+}
+#else
+bool remove_link(const fs::path& path) { return RemoveDirectoryW(path.c_str()) != FALSE; }
 bool junction(const fs::path& link, const fs::path& target) {
     const std::wstring substitute = L"\\??\\" + fs::absolute(target).wstring();
     const std::wstring print = fs::absolute(target).wstring();
@@ -54,9 +101,10 @@ bool is_link(const fs::path& path) {
     const auto attrs = GetFileAttributesW(path.c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT);
 }
+#endif
 // A small file can be written, read back and removed in `dir`.
 bool writable(const fs::path& dir) {
-    const auto probe = dir / L".wsm-write-test";
+    const auto probe = dir / ".wsm-write-test";
     {
         std::ofstream f(probe, std::ios::binary | std::ios::trunc);
         if (!(f << "wsm")) return false;
@@ -75,20 +123,42 @@ std::vector<fs::path> link_sources(const fs::path& root) {
 void forget_selected_location(const fs::path& root) {
     std::error_code ec;
     const auto file = root / "runtime/config/storage-path.txt";
-    if (fs::exists(file, ec)) fs::rename(file, root / ("runtime/config/storage-path.txt.unused-" + std::to_string(GetTickCount64())), ec);
+#ifndef _WIN32
+    fs::remove(root / "runtime/config/storage-mount.txt", ec);
+#endif
+    if (fs::exists(file, ec)) fs::rename(file, root / ("runtime/config/storage-path.txt.unused-" + std::to_string(wsm::platform::tick_ms())), ec);
 }
+#ifndef _WIN32
+// Two names of one folder compare equal: links on the way are followed.
+fs::path::string_type folded(const fs::path& path) {
+    std::error_code ec;
+    const auto real = fs::weakly_canonical(fs::absolute(path), ec);
+    return (ec ? fs::absolute(path) : real).lexically_normal().native();
+}
+// Where the drive of the chosen folder was mounted, so a missing folder on a drive that isn't there
+// is told from a deleted one.
+void remember_mount(const fs::path& root, const fs::path& target) {
+    std::error_code ec;
+    fs::create_directories(root / "runtime/config", ec);
+    std::ofstream(root / "runtime/config/storage-mount.txt", std::ios::binary | std::ios::trunc) << runtime_storage_volume(target) << "\n";
+}
+#else
 std::wstring folded(const fs::path& path) {
     auto value = fs::absolute(path).lexically_normal().make_preferred().wstring();
     std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
     return value;
 }
+#endif
 }
 
 fs::path runtime_storage_path(const fs::path& root) {
     std::ifstream f(root / "runtime/config/storage-path.txt", std::ios::binary);
     std::string value; std::getline(f, value);
-    return value.empty() ? root / "runtime/reims-ctl" : fs::u8path(value);
+    return value.empty() ? root / "runtime/reims-ctl" : fs::path(std::u8string(value.begin(), value.end()));
 }
+
+#ifdef _WIN32   // the Linux host's are in linux/runtime_storage.cpp
+std::string runtime_storage_volume(const fs::path& path) { return path.root_name().string(); }
 
 std::string drive_format_message(const std::string& drive, const std::string& format) {
     std::string f = format;
@@ -111,18 +181,23 @@ std::string runtime_drive_problem(const fs::path& root) {
     while (drive.size() > 2 && (drive.back() == '\\' || drive.back() == '/')) drive.pop_back();
     return drive_format_message(drive, fs::path(format).string());
 }
+#endif
 
 bool select_runtime_storage(const fs::path& root, const fs::path& destination, std::string& error) {
     std::vector<fs::path> created_links;
     try {
         auto target = fs::absolute(destination).lexically_normal();
+#ifdef _WIN32
         if (!target.has_root_name() || target.native().rfind(L"\\\\", 0) == 0 || target == target.root_path()) {
+#else
+        if (target == target.root_path()) {
+#endif
             error = "Choose a folder on a local drive, rather than a drive root or network share."; return false;
         }
         const fs::path sources[] = {root / "runtime/reims-ctl/vms", root / "runtime/reims-ctl/installers", root / "cache/tmp"};
         for (const auto& source : sources) {
             const auto source_name = folded(source), target_name = folded(target);
-            if (target_name == source_name || target_name.rfind(source_name + L"\\", 0) == 0) {
+            if (target_name == source_name || target_name.rfind(source_name + static_cast<fs::path::value_type>(fs::path::preferred_separator), 0) == 0) {
                 error = "Choose a folder outside WSM's current runtime and temporary folders."; return false;
             }
             if (!empty_plain_directory(source)) {
@@ -132,6 +207,9 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
         // macOS' disk is one file of up to ~140 GB that grows while macOS runs: only a fixed
         // drive with NTFS or ReFS keeps it (FAT32 stops at 4 GB; exFAT and removable drives lost
         // the folders and left WSM unable to start, #148).
+#ifndef _WIN32
+        if (error = detail::storage_folder_problem(target); !error.empty()) return false;
+#else
         const auto volume = target.root_path();
         if (GetDriveTypeW(volume.c_str()) != DRIVE_FIXED) {
             error = "Choose a folder on an internal drive. Removable and network drives can't hold the macOS runtime."; return false;
@@ -142,11 +220,22 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
             error = "Choose a folder on an NTFS drive. This drive is formatted " + fs::path(fs_name).string() +
                     ", which can't hold the macOS runtime's disk."; return false;
         }
+#endif
         fs::create_directories(target);
         if (!fs::is_empty(target)) { error = "Choose an empty folder for the new runtime."; return false; }
         if (!writable(target)) { error = "WSM can't write to this folder. Choose a writable folder on an internal drive."; return false; }
         const auto space = fs::space(target);
+#ifdef _WIN32
         if (space.available < 59700000000ull) { error = "The selected drive needs about 59.7 GB of free space."; return false; }
+#else
+        if (!detail::holds_sockets(target)) {
+            error = "This folder's drive can't hold QEMU's control sockets. Choose a folder on an internal drive with a Linux file system (ext4, btrfs, XFS)."; return false;
+        }
+        // The installer image stays where the user has it, so only macOS itself needs room.
+        if (space.available < 40000000000ull) { error = "The selected drive needs about 40 GB of free space."; return false; }
+        // Before any disk image is made there: btrfs gets copy-on-write turned off for them.
+        if (const auto note = prepare_vm_folder(target / "vms"); !note.empty()) wsm::core::append_log(root.string(), "runtime.log", note);
+#endif
         const char* names[] = {"vms", "installers", "tmp"};
         for (size_t i = 0; i < 3; ++i) {
             fs::create_directories(target / names[i]);
@@ -162,10 +251,13 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
         out.write(reinterpret_cast<const char*>(utf8.data()), static_cast<std::streamsize>(utf8.size()));
         out << '\n'; out.close();
         if (!out) throw std::runtime_error("config");
+#ifndef _WIN32
+        remember_mount(root, target);
+#endif
         return true;
     } catch (...) {
         // Remove only the junction itself; never traverse or remove its destination.
-        for (const auto& link : created_links) RemoveDirectoryW(link.c_str());
+        for (const auto& link : created_links) remove_link(link);
         error = "WSM could not use this folder. Choose a writable local folder on another drive. Existing runtime files have been kept.";
         return false;
     }
@@ -184,9 +276,17 @@ std::string repair_runtime_storage(const fs::path& root) {
             // made WSM offer a fresh install while the runtime was only one plug away.
             std::error_code lec;
             const auto target = fs::read_symlink(sources[i], lec);
+#ifndef _WIN32
+            std::string mount;
+            { std::ifstream f(root / "runtime/config/storage-mount.txt", std::ios::binary); std::getline(f, mount); }
+            if (!lec && detail::drive_away(target, mount)) {
+                if (i == 0) {
+                    const auto drive = fs::path(mount.empty() ? target.parent_path().parent_path().string() : mount).u8string();
+#else
             if (!lec && target.has_root_name() && GetDriveTypeW((target.root_name().wstring() + L"\\").c_str()) == DRIVE_NO_ROOT_DIR) {
                 if (i == 0) {
                     const auto drive = target.root_name().u8string();
+#endif
                     notice = "The drive " + std::string(drive.begin(), drive.end()) + " that holds macOS isn't connected. "
                              "Connect it and restart WSM; nothing on it was changed.";
                 }
@@ -197,7 +297,7 @@ std::string repair_runtime_storage(const fs::path& root) {
             if (selected != root / "runtime/reims-ctl") fs::create_directories(selected / kNames[i], ec);
             if (reachable(sources[i]) && writable(sources[i])) continue;
             // Remove the link itself (never what it points to) and use a local folder.
-            if (!RemoveDirectoryW(sources[i].c_str())) continue;
+            if (!remove_link(sources[i])) continue;
             fs::create_directories(sources[i], ec);
             reset = true;
         }
@@ -224,7 +324,7 @@ bool reset_runtime_storage(const fs::path& root, std::string& error) {
         }
         for (const auto& source : sources) {
             if (!is_link(source)) continue;
-            if (!RemoveDirectoryW(source.c_str())) { error = "WSM couldn't change its storage location."; return false; }
+            if (!remove_link(source)) { error = "WSM couldn't change its storage location."; return false; }
             fs::create_directories(source);
         }
         forget_selected_location(root);
@@ -270,7 +370,11 @@ bool open_existing_runtime(const fs::path& root, const fs::path& picked, std::st
     try {
         std::error_code ec;
         const auto start = fs::absolute(picked).lexically_normal();
+#ifdef _WIN32
         if (!start.has_root_name() || start.native().rfind(L"\\\\", 0) == 0) {
+#else
+        if (!start.is_absolute()) {
+#endif
             error = "Choose a folder on a drive of this PC, not on a network share."; return false;
         }
         // Where the runtime folder (wsm-default) and its WSM folder (for the SSH key) are.
@@ -282,14 +386,18 @@ bool open_existing_runtime(const fs::path& root, const fs::path& picked, std::st
             {start / "runtime" / "reims-ctl" / "vms" / "wsm-default", start},       // a whole WSM folder
         };
         for (const auto& c : candidates) {
-            if (fs::exists(c[0] / "vm.toml", ec) && c[0].filename() == L"wsm-default") { vm_dir = c[0]; wsm_dir = c[1]; break; }
+            if (fs::exists(c[0] / "vm.toml", ec) && c[0].filename() == fs::path("wsm-default")) { vm_dir = c[0]; wsm_dir = c[1]; break; }
         }
         if (vm_dir.empty()) {
             error = "No WSM macOS runtime in this folder. Choose the folder that holds wsm-default (with its vm.toml and disk.qcow2), "
                     "its WSM-Runtime storage folder, or the whole WSM folder it came from.";
             return false;
         }
+#ifndef _WIN32
+        if (!detail::storage_folder_problem(vm_dir).empty()) {
+#else
         if (GetDriveTypeW(vm_dir.root_path().c_str()) != DRIVE_FIXED) {
+#endif
             error = "Choose a runtime on an internal drive. Removable and network drives can't keep it reliably."; return false;
         }
         const std::string toml = file_text(vm_dir / "vm.toml");
@@ -297,13 +405,13 @@ bool open_existing_runtime(const fs::path& root, const fs::path& picked, std::st
         if (toml.find("profile = \"q35-x86_64\"") == std::string::npos || disk.empty()) {
             error = "This runtime's vm.toml isn't one WSM made (no q35-x86_64 profile or disk)."; return false;
         }
-        const auto disk_path = vm_dir / fs::u8path(disk);
+        const auto disk_path = vm_dir / fs::path(std::u8string(disk.begin(), disk.end()));
         if (!fs::exists(disk_path, ec) || fs::file_size(disk_path, ec) < 2ull * 1000 * 1000 * 1000) {
             error = "This runtime's disk (" + disk + ") is missing or too small to hold macOS."; return false;
         }
         for (const char* key : {"opencore", "firmware_code", "firmware_vars"}) {
             const std::string file = toml_value(toml, key);
-            if (!file.empty() && !fs::exists(vm_dir / fs::u8path(file), ec)) {
+            if (!file.empty() && !fs::exists(vm_dir / fs::path(std::u8string(file.begin(), file.end())), ec)) {
                 error = "This runtime is incomplete: " + file + " is missing next to its vm.toml."; return false;
             }
         }
@@ -325,27 +433,34 @@ bool open_existing_runtime(const fs::path& root, const fs::path& picked, std::st
             if (!dir.empty() && fs::exists(dir / "id_ed25519", ec)) { key_from = dir; break; }
         }
         if (key_from.empty() && !fs::exists(guest_here / "id_ed25519", ec)) {
-            error = "WSM can't find this runtime's SSH key (runtime\\config\\guest\\id_ed25519 in the WSM folder it came from). "
+            error = "WSM can't find this runtime's SSH key (" + wsm::platform::np("runtime\\config\\guest\\id_ed25519") + " in the WSM folder it came from). "
                     "Choose that whole WSM folder instead.";
             return false;
         }
         // Link it in, the way a storage location is (existing files are never moved).
         fs::create_directories(vms.parent_path());
-        if (is_link(vms)) { if (!RemoveDirectoryW(vms.c_str())) { error = "WSM couldn't replace its runtime link."; return false; } }
-        else if (fs::exists(vms, ec)) { if (!RemoveDirectoryW(vms.c_str())) { error = "WSM couldn't use its runtime folder."; return false; } }
+        if (is_link(vms)) { if (!remove_link(vms)) { error = "WSM couldn't replace its runtime link."; return false; } }
+        else if (fs::exists(vms, ec)) { if (!remove_link(vms)) { error = "WSM couldn't use its runtime folder."; return false; } }
         fs::create_directories(vms);
         if (!junction(vms, vm_dir.parent_path()) || !fs::exists(vm_here / "vm.toml", ec)) {
-            RemoveDirectoryW(vms.c_str());
+            remove_link(vms);
             fs::create_directories(vms, ec);
             error = "WSM couldn't link this runtime. Its files have been kept.";
             return false;
         }
         fs::create_directories(guest_here);
+#ifndef _WIN32
+        restrict_to_current_account(guest_here, true);   // before any key is copied into it
+        remember_mount(root, vm_dir);
+#endif
         if (!key_from.empty() && !same_file_bytes(key_from / "id_ed25519", guest_here / "id_ed25519")) {
-            const auto stamp = std::to_string(GetTickCount64());
+            const auto stamp = std::to_string(wsm::platform::tick_ms());
             for (const char* f : {"id_ed25519", "id_ed25519.pub", "password"}) {
                 if (fs::exists(guest_here / f, ec)) fs::rename(guest_here / f, guest_here / (std::string(f) + ".before-open-" + stamp), ec);
                 if (fs::exists(key_from / f, ec)) fs::copy_file(key_from / f, guest_here / f, fs::copy_options::overwrite_existing, ec);
+#ifndef _WIN32
+                restrict_to_current_account(guest_here / f);
+#endif
             }
         }
         // Register the VM with reims-ctl and mark the runtime ready, like a finished setup does.
@@ -354,7 +469,13 @@ bool open_existing_runtime(const fs::path& root, const fs::path& picked, std::st
         if (file_text(registry).find("name = \"wsm-default\"") == std::string::npos) {
             std::ofstream reg(registry, std::ios::binary | std::ios::app);
             const auto here = vm_here.u8string();
-            reg << "[[vm]]\nname = \"wsm-default\"\ndir = '" << std::string(here.begin(), here.end()) << "'\n";
+            std::string dir = "'" + std::string(here.begin(), here.end()) + "'";
+            if (here.find(u8'\'') != std::u8string::npos) {   // TOML's '...' can't hold one
+                dir = "\"";
+                for (char8_t c : here) { if (c == u8'"' || c == u8'\\') dir += '\\'; dir += static_cast<char>(c); }
+                dir += '"';
+            }
+            reg << "[[vm]]\nname = \"wsm-default\"\ndir = " << dir << "\n";
         }
         std::ofstream(root / "runtime/config/runtime-ready.json", std::ios::binary | std::ios::trunc) << "{\"runtime\":\"full\",\"vm\":\"wsm-default\"}\n";
         std::ofstream(root / "runtime/config/setup-cleaned", std::ios::binary | std::ios::trunc) << "opened existing runtime\n";

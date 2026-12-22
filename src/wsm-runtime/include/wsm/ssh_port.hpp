@@ -4,9 +4,14 @@
 // another VM, Docker, WSL port proxy, ...) made QEMU fail to start or WSM talk to the wrong server.
 // Everything now reads the port from vm.toml, and RuntimeHost/Provisioner move it to a free port
 // before starting the runtime when the configured one is taken.
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#else
+#include "wsm/platform/socket.hpp"
+#endif
+#include "wsm/platform/path.hpp"
 
 #include <cstdlib>
 #include <fstream>
@@ -18,7 +23,8 @@ namespace wsm::runtime {
 inline constexpr int kDefaultSshPort = 2222;
 
 inline std::string runtime_vm_toml_path(const std::string& root, const std::string& vm = "wsm-default") {
-    return root + "\\runtime\\reims-ctl\\vms\\" + vm + "\\vm.toml";
+    using wsm::platform::np;
+    return root + np("\\runtime\\reims-ctl\\vms\\") + vm + np("\\vm.toml");
 }
 
 // Reads `ssh_port = N` from vm.toml; 2222 when the file or key is missing.
@@ -43,6 +49,21 @@ inline int runtime_ssh_port(const std::string& root, const std::string& vm = "ws
 }
 
 // True when nothing listens on 127.0.0.1:<port> (and nothing holds it exclusively).
+#ifndef _WIN32
+// Bound without SO_REUSEADDR: that also refuses a port something listens on at every address, and
+// one a connection that just closed still holds, which QEMU's own bind may not get either.
+inline bool tcp_port_free(int port) {
+    const auto s = wsm::platform::open_socket(AF_INET);
+    if (s == wsm::platform::kInvalidSocket) return false;
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<uint16_t>(port));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const bool free_port = ::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+    wsm::platform::close_socket(s);
+    return free_port;
+}
+#else
 inline bool tcp_port_free(int port) {
     WSADATA wsa{};
     const bool started = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
@@ -61,6 +82,7 @@ inline bool tcp_port_free(int port) {
     if (started) WSACleanup();
     return free_port;
 }
+#endif
 
 // A free loopback port for the SSH forward: the preferred one, 2222, then a WSM range, then one
 // the system hands out. 0 only if the system has no ports at all.
@@ -68,9 +90,22 @@ inline int pick_free_ssh_port(int preferred) {
     if (preferred > 0 && tcp_port_free(preferred)) return preferred;
     if (tcp_port_free(kDefaultSshPort)) return kDefaultSshPort;
     for (int p = 52222; p < 52322; ++p) if (tcp_port_free(p)) return p;
+    int got = 0;
+#ifndef _WIN32
+    const auto s = wsm::platform::open_socket(AF_INET);
+    if (s != wsm::platform::kInvalidSocket) {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof(a);
+        if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 &&
+            ::getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) == 0)
+            got = ntohs(a.sin_port);
+        wsm::platform::close_socket(s);
+    }
+#else
     WSADATA wsa{};
     const bool started = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
-    int got = 0;
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s != INVALID_SOCKET) {
         sockaddr_in a{};
@@ -83,6 +118,7 @@ inline int pick_free_ssh_port(int preferred) {
         closesocket(s);
     }
     if (started) WSACleanup();
+#endif
     return got;
 }
 

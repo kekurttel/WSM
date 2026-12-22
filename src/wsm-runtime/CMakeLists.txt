@@ -19,14 +19,19 @@ target_link_libraries(wsm-appman PUBLIC
     wsm-core
     wsm-compositor
     wsm-services
-    ws2_32
-    ole32
-    shell32
-    advapi32
-    psapi
-    winhttp
-    bcrypt
 )
+if(WIN32)
+    target_link_libraries(wsm-appman PUBLIC ws2_32 ole32 shell32 advapi32 psapi winhttp bcrypt)
+else()
+    # linux/<name>.cpp: the Linux side of a source above. wsmd_*, wsm_manager_* belong to programs.
+    file(GLOB WSM_RUNTIME_LINUX CONFIGURE_DEPENDS src/linux/*.cpp)
+    list(FILTER WSM_RUNTIME_LINUX EXCLUDE REGEX "/(wsmd|wsm_manager|wsm_cli|wsm_app_launcher)[^/]*$")
+    target_sources(wsm-appman PRIVATE ${WSM_RUNTIME_LINUX} src/runtime_password.cpp)
+    find_package(PkgConfig REQUIRED)
+    find_package(PNG REQUIRED)
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(wsm-appman PUBLIC wsm-platform-desktop PRIVATE PNG::PNG ZLIB::ZLIB)
+endif()
 
 add_executable(wsm src/wsm_cli.cpp)
 target_link_libraries(wsm PRIVATE
@@ -42,9 +47,10 @@ target_link_libraries(wsmd PRIVATE
     wsm-compositor
     wsm-services
     wsm-appman
-    ws2_32
-    dbghelp
 )
+
+if(WIN32)
+target_link_libraries(wsmd PRIVATE ws2_32 dbghelp)
 
 add_executable(WsmManager WIN32 src/wsm_manager_launcher.cpp src/runtime_password.cpp)
 target_include_directories(WsmManager PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -78,3 +84,24 @@ foreach(t wsm wsmd WsmManager wsmlaunch)
     add_dependencies(${t} wsm_icon_res)
     target_link_options(${t} PRIVATE "${WSM_RES}")
 endforeach()
+else()
+    file(GLOB WSMD_LINUX CONFIGURE_DEPENDS src/linux/wsmd*.cpp)
+    file(GLOB WSM_CLI_LINUX CONFIGURE_DEPENDS src/linux/wsm_cli*.cpp)
+    file(GLOB WSM_LAUNCH_LINUX CONFIGURE_DEPENDS src/linux/wsm_app_launcher*.cpp)
+    target_sources(wsmd PRIVATE ${WSMD_LINUX})
+    target_sources(wsm PRIVATE ${WSM_CLI_LINUX})
+
+    # Exec= of every Mac app's .desktop file.
+    add_executable(wsmlaunch src/wsm_app_launcher.cpp ${WSM_LAUNCH_LINUX})
+    target_include_directories(wsmlaunch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(wsmlaunch PRIVATE wsm-appman)
+
+    # The manager's window needs GTK 4 and WebKitGTK 6; everything else works without them.
+    option(WSM_BUILD_MANAGER "Build WsmManager (GTK 4 + webkitgtk-6.0)" ON)
+    file(GLOB WSM_MANAGER_LINUX CONFIGURE_DEPENDS src/linux/wsm_manager*.cpp ../wsm-platform/linux/webview.cpp)
+    if(WSM_BUILD_MANAGER AND WSM_MANAGER_LINUX)
+        pkg_check_modules(WSM_WEBKIT REQUIRED IMPORTED_TARGET webkitgtk-6.0 gtk4)
+        add_executable(WsmManager ${WSM_MANAGER_LINUX})
+        target_link_libraries(WsmManager PRIVATE wsm-appman PkgConfig::WSM_WEBKIT)
+    endif()
+endif()

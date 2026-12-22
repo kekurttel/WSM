@@ -1,8 +1,13 @@
 #include "wsm/app_installer.hpp"
 #include "wsm/guest_app_path.hpp"
 #include "wsm/shell_integration.hpp"
+#include "wsm/platform/system.hpp"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "wsm/platform/process.hpp"
+#endif
 
 #include <cctype>
 #include <cstring>
@@ -13,6 +18,7 @@
 namespace wsm::runtime {
 
 namespace fs = std::filesystem;
+using wsm::platform::np;
 
 namespace {
 
@@ -31,11 +37,6 @@ std::string jesc(const std::string& s) {
         }
     }
     return o;
-}
-
-std::string lower(std::string s) {
-    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
 }
 
 // A file name that's safe on the remote command line; keeps compound extensions (.tar.gz).
@@ -59,6 +60,7 @@ std::vector<std::string> split(const std::string& s, char d) {
 // Paths arrive as UTF-8 (HTTP body from the manager, Explorer handler, file picker). The narrow
 // std::filesystem / CreateProcessA APIs read them in the ANSI code page instead, so any non-ASCII
 // character (a Chinese, Cyrillic or accented folder name) made a present file "not found" (#123).
+#ifdef _WIN32
 std::wstring widen(const std::string& s, UINT cp) {
     if (s.empty()) return {};
     const DWORD flags = cp == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
@@ -86,12 +88,34 @@ fs::path resolve_local(const std::string& utf8) {
     if (!a.empty() && fs::exists(a, ec)) return a;
     return p.empty() ? a : p;
 }
+#else
+// A path is its bytes here; a file manager may give it as an address.
+fs::path resolve_local(const std::string& given) {
+    std::error_code ec;
+    if (given.rfind("file://", 0) != 0) return fs::absolute(given, ec);
+    std::string path;
+    for (size_t i = given.find('/', 7); i < given.size(); ++i) {
+        if (given[i] == '%' && i + 2 < given.size() && std::isxdigit(static_cast<unsigned char>(given[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(given[i + 2]))) {
+            path += static_cast<char>(std::stoi(given.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            path += given[i];
+        }
+    }
+    return path;
+}
+#endif
 
 // Last path component of a UTF-8 path, without converting through the ANSI code page.
 std::string utf8_filename(const std::string& path) {
     std::string p = path;
     while (!p.empty() && (p.back() == '\\' || p.back() == '/')) p.pop_back();
+#ifdef _WIN32
     const auto cut = p.find_last_of("\\/");
+#else
+    const auto cut = p.find_last_of('/');
+#endif
     return cut == std::string::npos ? p : p.substr(cut + 1);
 }
 
@@ -101,6 +125,7 @@ std::string utf8_stem(const std::string& path) {
     return dot == std::string::npos || dot == 0 ? n : n.substr(0, dot);
 }
 
+#ifdef _WIN32
 bool ascii_only(const std::wstring& w) {
     for (wchar_t c : w) if (c > 126 || c < 32) return false;
     return true;
@@ -117,6 +142,14 @@ int run_hidden_w(std::wstring cmdline, DWORD timeout_ms) {
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     return static_cast<int>(code);
 }
+#else
+// scp's command line is made as one string: a quote or backslash, both fine in a Linux file name,
+// would end the argument early.
+bool plain_name(const std::string& path) {
+    for (unsigned char c : path) if (c < 32 || c == '"' || c == '\\') return false;
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -244,13 +277,13 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
     bool up = false;
     for (int i = 0; i < 120 && !up; ++i) {
         up = streamer_.guest_exec("true", nullptr, 15000) == 0;
-        if (!up) Sleep(2000);
+        if (!up) wsm::platform::sleep_ms(2000);
     }
     if (!up) { fail("The macOS runtime didn't respond. Try again in a minute."); return; }
 
     const std::string inbox = "Library/Caches/WSM/inbox";
     streamer_.guest_exec("mkdir -p ~/" + inbox + " ~/Library/Caches/WSM/icons", nullptr, 20000);
-    if (!streamer_.copy_to_guest(root_ + "\\src\\wsm-guest\\agent\\wsm-install.sh", "Library/Caches/WSM/wsm-install.sh")) {
+    if (!streamer_.copy_to_guest(wsm::core::wsm_asset(root_, "src/wsm-guest/agent/wsm-install.sh"), "Library/Caches/WSM/wsm-install.sh")) {
         fail("The installer couldn't be copied into the macOS runtime."); return;
     }
     std::string install_cmd;
@@ -268,6 +301,7 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
     set(20, "Copying " + display_name);
     std::string local, remote_name;
     std::string tmp_pack;     // removed after the copy
+#ifdef _WIN32
     const std::wstring staging_dir = widen(root_, CP_ACP) + L"\\cache\\tmp\\wsm-import";
     fs::create_directories(staging_dir, ec);
     if (fs::is_directory(source, ec)) {
@@ -296,8 +330,50 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
         local = fs::path(staged).string();
         remote_name = safe_remote_name(display_name);
     }
+#else
+    const fs::path staging_dir = fs::path(root_) / "cache" / "tmp" / "wsm-import";
+    fs::create_directories(staging_dir, ec);
+    const std::string stamp = std::to_string(wsm::platform::tick_ms());
+    if (fs::is_directory(source, ec)) {
+        const fs::path pack = staging_dir / ("wsm-pack-" + stamp + ".tar");
+        platform::RunOptions tar;
+        // "./": a folder name that starts with '-' is no option.
+        fs::path folder = source.lexically_normal();
+        if (!folder.has_filename()) folder = folder.parent_path();   // "/x/Some.app/"
+        tar.spawn.argv = {"tar", "-cf", pack.string(), "-C", folder.parent_path().string(), "./" + folder.filename().string()};
+        tar.timeout_ms = 10 * 60 * 1000;
+        const auto packed = platform::run(tar);
+        if (packed.code != 0) {
+            fs::remove(pack, ec);
+            fail(packed.started ? "The app folder couldn't be packed for copying." : "The program tar is missing. Install the package tar, then try again.");
+            return;
+        }
+        tmp_pack = local = pack.string();
+        remote_name = safe_remote_name(display_name) + ".tar";
+    } else if (plain_name(source.string())) {
+        local = source.string();
+        remote_name = safe_remote_name(display_name);
+    } else {
+        // The same file under a plain name: a hard link costs nothing on the same volume; elsewhere
+        // copy_file() shares the blocks where the file system can (btrfs, XFS).
+        const std::string ext = source.extension().string();
+        const fs::path staged = staging_dir / ("import-" + stamp + (plain_name(ext) ? ext : std::string()));
+        fs::create_hard_link(source, staged, ec);
+        if (ec) fs::copy_file(source, staged, ec);
+        if (ec) {
+            fs::remove(staged, ec);
+            fail("The file couldn't be prepared for copying. Check that there is free space on the WSM drive."); return;
+        }
+        tmp_pack = local = staged.string();
+        remote_name = safe_remote_name(display_name);
+    }
+#endif
     bool copied = streamer_.copy_to_guest(local, inbox + "/" + remote_name);
+#ifdef _WIN32
     if (!tmp_pack.empty()) fs::remove(fs::path(widen(tmp_pack, CP_UTF8)), ec);
+#else
+    if (!tmp_pack.empty()) fs::remove(tmp_pack, ec);
+#endif
     if (!copied) { fail("The file couldn't be copied into the macOS runtime."); return; }
 
     // 3. Install inside macOS.
@@ -327,15 +403,19 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
     }
 
     // 4. Icons, registry, shortcuts.
+#ifdef _WIN32
     set(85, "Adding to Start menu and Desktop");
+#else
+    set(85, "Adding to the app menu");
+#endif
     std::vector<std::string> ids, names;
     for (auto& a : found) {
-        std::string png = root_ + "\\runtime\\apps\\icons\\" + a.id + ".png";
-        std::string ico = root_ + "\\runtime\\apps\\icons\\" + a.id + ".ico";
-        fs::create_directories(root_ + "\\runtime\\apps\\icons", ec);
+        std::string png = root_ + np("\\runtime\\apps\\icons\\") + a.id + ".png";
+        std::string ico = root_ + np("\\runtime\\apps\\icons\\") + a.id + ".ico";
+        fs::create_directories(root_ + np("\\runtime\\apps\\icons"), ec);
         if (streamer_.copy_from_guest(a.png, png)) {
             // An empty placeholder (#252): the icon macOS drew for the System Apps folder.
-            const std::string sys = root_ + "\\runtime\\apps\\icons\\system\\" + a.id + ".png";
+            const std::string sys = root_ + np("\\runtime\\apps\\icons\\system\\") + a.id + ".png";
             if (fs::file_size(png, ec) < kPlaceholderIconBytes && fs::file_size(sys, ec) >= kPlaceholderIconBytes && !ec)
                 fs::copy_file(sys, png, fs::copy_options::overwrite_existing, ec);
             png_to_ico(png, ico);
@@ -354,6 +434,11 @@ void AppInstaller::run(uint64_t, std::string path, bool open_after, bool builtin
             registry_.upsert(info);
             registry_.save();
         }
+#ifndef _WIN32
+        std::string plist;   // the documents it opens, for its .desktop file
+        if (streamer_.guest_exec("plutil -convert xml1 -o - " + guest_shell_quote(a.app + "/Contents/Info.plist"), &plist, 20000) == 0)
+            record_document_types(a.id, plist);
+#endif
         std::string lnk;
         create_app_start_menu_shortcut(a.name, a.id, fs::exists(ico, ec) ? ico : std::string(), lnk);
         ids.push_back(a.id);
