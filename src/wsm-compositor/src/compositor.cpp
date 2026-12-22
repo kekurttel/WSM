@@ -103,38 +103,6 @@ struct RestackPayload {
 
 } // namespace
 
-uint32_t vk_to_mac_keycode(uint32_t vk) noexcept {
-    switch (vk) {
-        case 'A': return 0x00; case 'S': return 0x01; case 'D': return 0x02; case 'F': return 0x03;
-        case 'H': return 0x04; case 'G': return 0x05; case 'Z': return 0x06; case 'X': return 0x07;
-        case 'C': return 0x08; case 'V': return 0x09; case 'B': return 0x0B; case 'Q': return 0x0C;
-        case 'W': return 0x0D; case 'E': return 0x0E; case 'R': return 0x0F; case 'Y': return 0x10;
-        case 'T': return 0x11; case '1': return 0x12; case '2': return 0x13; case '3': return 0x14;
-        case '4': return 0x15; case '6': return 0x16; case '5': return 0x17; case '9': return 0x19;
-        case '7': return 0x1A; case '8': return 0x1C; case '0': return 0x1D; case 'O': return 0x1F;
-        case 'U': return 0x20; case 'I': return 0x22; case 'P': return 0x23; case 'L': return 0x25;
-        case 'J': return 0x26; case 'K': return 0x28; case 'N': return 0x2D; case 'M': return 0x2E;
-        case VK_RETURN: return 0x24;
-        case VK_TAB:    return 0x30;
-        case VK_SPACE:  return 0x31;
-        case VK_BACK:   return 0x33;
-        case VK_ESCAPE: return 0x35;
-        case VK_LWIN:   return 0x37; // Command
-        case VK_SHIFT:
-        case VK_LSHIFT: return 0x38;
-        case VK_MENU:
-        case VK_LMENU:  return 0x3A; // Option
-        case VK_CONTROL:
-        case VK_LCONTROL: return 0x3B;
-        case VK_LEFT:   return 0x7B;
-        case VK_RIGHT:  return 0x7C;
-        case VK_DOWN:   return 0x7D;
-        case VK_UP:     return 0x7E;
-        case VK_DELETE: return 0x75;
-        default:        return 0xFF;
-    }
-}
-
 struct RootlessCompositor::Impl {
     InputCallbacks callbacks;
     std::atomic<bool> running{false};
@@ -215,25 +183,19 @@ struct RootlessCompositor::Impl {
     // its runtime size x UI scale, never stretched: while an edge is dragged the Windows window
     // runs ahead of the runtime's, and stretching showed squashed content (or, cut from a
     // stale rectangle, a strip of the macOS desktop). Left-edge drags align it to the right.
+    // (frame_viewport, shared with the Linux host)
     WindowViewport frame_view(const WindowEntry& entry, int client_w, int client_h) {
-        const int sw = entry.surface_w ? static_cast<int>(entry.surface_w) : entry.bounds.width;
-        const int sh = entry.surface_h ? static_cast<int>(entry.surface_h) : entry.bounds.height;
-        // Desktop mode: the runtime's whole screen, scaled to fit the window and centred.
-        if (entry.scaled) return window_viewport(client_w, client_h, sw, sh, true);
-        if (entry.fullscreen || entry.bounds.width <= 0 || entry.bounds.height <= 0)
-            return window_viewport(client_w, client_h, sw, sh, entry.fullscreen);
-        const float k = drawn_scale.load();
-        const float d = std::max(0.25f, frame_density.load());
-        // The frame at its true size (pixels / density x UI scale), top-left aligned; parts of
-        // the window outside the runtime's screen stay empty instead of stretching the rest.
-        WindowViewport v{0, 0, entry.bounds.width * k, entry.bounds.height * k};
-        if (entry.surface_w && entry.surface_h) {
-            v.width = std::min(v.width, entry.surface_w / d * k);
-            v.height = std::min(v.height, entry.surface_h / d * k);
-        }
-        if (entry.anchor_right) v.x = std::max(0.0f, client_w - v.width);
-        if (entry.anchor_bottom) v.y = std::max(0.0f, client_h - v.height);
-        return v;
+        return frame_viewport(frame_layout(entry), client_w, client_h);
+    }
+
+    FrameLayout frame_layout(const WindowEntry& entry) {
+        FrameLayout f;
+        f.bounds_w = entry.bounds.width; f.bounds_h = entry.bounds.height;
+        f.surface_w = static_cast<int>(entry.surface_w); f.surface_h = static_cast<int>(entry.surface_h);
+        f.fullscreen = entry.fullscreen; f.scaled = entry.scaled;
+        f.anchor_right = entry.anchor_right; f.anchor_bottom = entry.anchor_bottom;
+        f.ui_scale = drawn_scale.load(); f.density = frame_density.load();
+        return f;
     }
 
     void layout(WindowEntry& entry) {
@@ -272,22 +234,8 @@ struct RootlessCompositor::Impl {
         auto it = windows.find(wid); if (it == windows.end()) return false;
         auto& entry = *it->second;
         RECT client{}; GetClientRect(entry.hwnd, &client);
-        const auto view = frame_view(entry, client.right, client.bottom);
         int mx = static_cast<int>(x), my = static_cast<int>(y);
-        // Window-local runtime points: the view covers the drawn part of the window.
-        int src_w = entry.bounds.width, src_h = entry.bounds.height;
-        if (!entry.fullscreen && !entry.scaled) {
-            const float k = drawn_scale.load();
-            src_w = std::max(1, static_cast<int>(std::lround(view.width / k)));
-            src_h = std::max(1, static_cast<int>(std::lround(view.height / k)));
-        }
-        if (entry.scaled && entry.surface_w && entry.surface_h) {
-            // Desktop mode: the frame is the whole runtime screen; points = pixels / density.
-            const float d = std::max(0.25f, frame_density.load());
-            src_w = std::max(1, static_cast<int>(std::lround(entry.surface_w / d)));
-            src_h = std::max(1, static_cast<int>(std::lround(entry.surface_h / d)));
-        }
-        const bool inside = viewport_point(view, src_w, src_h, mx, my);
+        const bool inside = frame_point(frame_layout(entry), client.right, client.bottom, mx, my);
         x = static_cast<T>(mx); y = static_cast<T>(my);
         return inside;
     }
@@ -525,7 +473,7 @@ struct RootlessCompositor::Impl {
         switch (msg) {
             case WM_DROPFILES: {
                 HDROP drop = reinterpret_cast<HDROP>(wParam);
-                std::vector<std::wstring> paths;
+                std::vector<std::filesystem::path> paths;
                 const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
                 for (UINT i = 0; i < count && i < 64; ++i) {
                     const UINT len = DragQueryFileW(drop, i, nullptr, 0);
@@ -583,23 +531,8 @@ struct RootlessCompositor::Impl {
                         auto it = self->windows.find(wid);
                         if (it != self->windows.end() && !it->second->menu && !it->second->fullscreen) {
                             RECT client{}; GetClientRect(hwnd, &client);
-                            const float scale = self->drawn_scale.load();
-                            const int band = std::max(5, static_cast<int>(std::lround(4 * scale)));
-                            const int corner = std::max(12, static_cast<int>(std::lround(12 * scale)));
-                            const int dx_l = pt.x, dx_r = client.right - 1 - pt.x;
-                            const int dy_t = pt.y, dy_b = client.bottom - 1 - pt.y;
-                            const bool tl = dx_l < corner && dy_t < corner && (dx_l + dy_t) < corner + band;
-                            const bool tr = dx_r < corner && dy_t < corner && (dx_r + dy_t) < corner + band;
-                            const bool bl = dx_l < corner && dy_b < corner && (dx_l + dy_b) < corner + band;
-                            const bool br = dx_r < corner && dy_b < corner && (dx_r + dy_b) < corner + band;
-                            if (tl) return HTTOPLEFT;
-                            if (tr) return HTTOPRIGHT;
-                            if (bl) return HTBOTTOMLEFT;
-                            if (br) return HTBOTTOMRIGHT;
-                            if (dy_t < band) return HTTOP;
-                            if (dy_b < band) return HTBOTTOM;
-                            if (dx_l < band) return HTLEFT;
-                            if (dx_r < band) return HTRIGHT;
+                            if (const int edge = resize_band_hit(pt.x, pt.y, client.right, client.bottom, self->drawn_scale.load()))
+                                return edge;
                         }
                     }
                     if (!self->map_point(wid, pt.x, pt.y)) return HTCLIENT;
