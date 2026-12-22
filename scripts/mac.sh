@@ -8,6 +8,7 @@
 #   scripts/mac.sh stop             macOS'u düzgün kapatır, sonra WSM servisini durdurur
 #   scripts/mac.sh status           ne çalışıyor
 #   scripts/mac.sh ui               uygulama kütüphanesini açar
+#   scripts/mac.sh files            Mac'in dosyalarını ~/Mac klasöründe gösterir (files off: kaldırır)
 #   scripts/mac.sh vnc              macOS ekranını bu bilgisayarda VNC ile açar
 #   scripts/mac.sh vnc-lan on|off   telefondan/başka bilgisayardan ŞİFRESİZ VNC (şifreyle: vnc-lan on sifreli)
 set -uo pipefail
@@ -98,6 +99,20 @@ WINDOWED="$WSM_ROOT/runtime/config/gpu-desktop-window"
 VNC_PW="$WSM_ROOT/runtime/config/guest/vnc-password"
 VNC_OPEN="$WSM_ROOT/runtime/config/vnc-lan-open"
 
+# Mac'in ev klasörü, SSH üzerinden (yalnızca bu bilgisayardan). ~/Linux hariç: o zaten bu bilgisayar.
+MACDIR="$HOME/Mac"
+files_off() { mountpoint -q "$MACDIR" || return 0; fusermount3 -u "$MACDIR" || fusermount3 -uz "$MACDIR"; rmdir "$MACDIR" 2>/dev/null; return 0; }
+files_on() {
+  command -v rclone >/dev/null || { say "rclone gerekli (Arch: sudo pacman -S rclone)" >&2; return 1; }
+  mountpoint -q "$MACDIR" && return 0
+  mkdir -p "$MACDIR"
+  local port; port="$(sed -n 's/^ssh_port = \([0-9]*\).*/\1/p' "$WSM_ROOT/runtime/reims-ctl/vms/wsm-default/vm.toml")"
+  rclone mount :sftp:/Users/wsm "$MACDIR" --daemon --config /dev/null --sftp-host 127.0.0.1 --sftp-port "${port:-2222}" --sftp-user wsm \
+    --sftp-key-file "$WSM_ROOT/runtime/config/guest/id_ed25519" --sftp-known-hosts-file none --sftp-shell-type unix \
+    --vfs-cache-mode writes --vfs-cache-max-size 2G --dir-cache-time 5s --exclude '/Linux/**' --exclude '/Linux *' --exclude '/Library/**' \
+    --log-file "$WSM_ROOT/logs/mac-files.log" --volname Mac
+}
+
 case "${1:-}" in
   start|window)
     if [[ $1 == window ]]; then touch "$WINDOWED"; else rm -f -- "$WINDOWED"; fi
@@ -109,6 +124,7 @@ case "${1:-}" in
     start_service && set_mode off && boot || exit 1
     if [[ -n ${2:-} ]]; then "$BIN/wsm" launch "$2"; else say "Uygulama açmak için: $0 apps com.apple.Safari"; fi ;;
   stop)
+    files_off
     if vm_pid >/dev/null; then
       start_service || exit 1   # kapatmayı servis yapar; kapalıysa açılır
       say "macOS kapatılıyor..."
@@ -128,6 +144,13 @@ case "${1:-}" in
   ui)
     start_service || exit 1
     if [[ -x $BIN/WsmManager ]]; then setsid nohup "$BIN/WsmManager" >/dev/null 2>&1 </dev/null & else xdg-open "$API/"; fi ;;
+  files)
+    if [[ ${2:-} == off ]]; then files_off; say "$MACDIR kaldırıldı."; exit 0; fi
+    vm_pid >/dev/null || { say "macOS kapalı. Önce: $0 start" >&2; exit 1; }
+    files_on || exit 1
+    say "Mac'in dosyaları: $MACDIR"
+    ls "$MACDIR/Downloads" >/dev/null 2>&1 || say "Masaüstü/Belgeler/İndirilenler için Mac'te bir kez: System Settings > General > Sharing > Remote Login (i) > Allow full disk access for remote users"
+    [[ -n ${2:-} ]] || xdg-open "$MACDIR" >/dev/null 2>&1 & ;;
   vnc)
     vm_pid >/dev/null || { say "macOS kapalı. Önce: $0 start" >&2; exit 1; }
     for v in vncviewer:127.0.0.1::5915 gvncviewer:127.0.0.1::5915 remote-viewer:vnc://127.0.0.1:5915; do

@@ -202,6 +202,9 @@ public:
     // shared Windows drive are opened in place (~/Windows/C/...), so saving writes the Windows
     // file; anything else (network shares, sharing off) is copied to ~/Downloads first.
     void open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths);
+    // Files dropped on the GPU desktop's window, which is the engine's own (Linux): copied to
+    // ~/FromLinux in macOS and shown in Finder; disk images and packages open.
+    void drop_on_desktop(std::vector<std::filesystem::path> paths);
     // Finder at the Windows drives (Settings > Files).
     void reveal_windows_drives();
 private:

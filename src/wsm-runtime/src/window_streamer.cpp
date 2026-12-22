@@ -780,6 +780,39 @@ void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vect
     });
 }
 
+void WindowStreamer::drop_on_desktop(std::vector<std::filesystem::path> paths) {
+    background([this, paths = std::move(paths)] {
+        // Not ~/Desktop or ~/Downloads: macOS keeps those from everything that comes over SSH.
+        quick("mkdir -p ~/FromLinux", nullptr, 10000);
+        std::string show, open;
+        for (const auto& path : paths) {
+            std::error_code ec;
+            std::string guest;
+            if (std::filesystem::is_directory(path, ec)) {   // where it is, in the shared folder
+                mount_share();
+                guest = guest_path_of_host(path);
+            } else if (std::filesystem::is_regular_file(path, ec)) {
+                std::string safe;
+                for (char c : utf8_of(path.filename())) {
+                    const auto u = static_cast<unsigned char>(c);
+                    safe += (u >= 0x80 || std::isalnum(u) || c == '.' || c == '-' || c == '_') ? c : '_';
+                }
+                if (safe.empty() || safe[0] == '-' || !copy_to_guest(path.string(), "FromLinux/" + safe)) {
+                    wsm::core::LogTo(root_, "runtime.log", wsm::core::LogLevel::Warn, "drop") << "a dropped file couldn't be copied into macOS";
+                    continue;
+                }
+                guest = "$HOME/FromLinux/" + safe;
+            }
+            if (guest.empty()) continue;
+            std::string ext = path.extension().string();
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            (ext == ".dmg" || ext == ".pkg" || ext == ".mpkg" ? open : show) += " " + dq_home(guest);
+        }
+        if (!show.empty()) quick("open -R" + show, nullptr, 20000);
+        if (!open.empty()) quick("open" + open, nullptr, 60000);
+    });
+}
+
 void WindowStreamer::mount_share() {
     std::string url;
     bool on;

@@ -10,6 +10,7 @@
 #include "wsm/graphics_fallback.hpp"
 #include "wsm/macos27.hpp"
 #include "wsm/opencore_switch.hpp"
+#include "wsm/service_port.hpp"
 
 #include "wsm/paths.hpp"
 #include "wsm/platform/system.hpp"
@@ -343,6 +344,9 @@ void RuntimeHost::apply_profile() {
             reims("set " + vm_ + " --borderless " + (full ? "true" : "false"));
         if (all.find("REIMS_VGPU_WINDOW_RELEASE_KEY = \"g\"") == std::string::npos)
             reims("set " + vm_ + " --env REIMS_VGPU_WINDOW_RELEASE_KEY=g");
+        const std::string drop = "http://127.0.0.1:" + std::to_string(service_port()) + "/api/desktop/drop";
+        if (all.find("REIMS_VGPU_WINDOW_HOST_DROP_URL = \"" + drop + "\"") == std::string::npos)
+            reims("set " + vm_ + " --env REIMS_VGPU_WINDOW_HOST_DROP_URL=" + drop);
     }
 #endif
     // WSM's QEMU options, checked against vm.toml itself (setup replaces the extra args, so a

@@ -390,6 +390,30 @@ bool request_allowed(const std::string& req) {
     return true;
 }
 
+// The strings of the array `key` in a flat JSON object, their escapes undone.
+std::vector<std::string> json_strings_of(const std::string& json, const std::string& key) {
+    std::vector<std::string> out;
+    size_t i = json.find("\"" + key + "\"");
+    if (i == std::string::npos || (i = json.find('[', i)) == std::string::npos) return out;
+    for (++i; i < json.size() && json[i] != ']'; ++i) {
+        if (json[i] != '"') continue;
+        std::string s;
+        for (++i; i < json.size() && json[i] != '"'; ++i) {
+            if (json[i] != '\\' || i + 1 >= json.size()) { s += json[i]; continue; }
+            const char c = json[++i];
+            if (c == 'n') s += '\n';
+            else if (c == 't') s += '\t';
+            else if (c == 'r') s += '\r';
+            else if (c == 'u' && i + 4 < json.size()) {   // the engine writes only controls so
+                s += static_cast<char>(std::strtoul(json.substr(i + 1, 4).c_str(), nullptr, 16));
+                i += 4;
+            } else s += c;
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
 std::string http_response(int code, const std::string& status, const std::string& body,
                           const std::string& content_type = "application/json") {
     std::ostringstream oss;
@@ -2272,6 +2296,18 @@ int main() {
             resp = ok ? http_response(200, "OK", !runtime.gpu_desktop() ? "{\"ok\":true}"
                                       : was_running ? "{\"ok\":true,\"own_window\":\"open\"}" : "{\"ok\":true,\"own_window\":\"starting\"}")
                       : http_response(500, "Internal Server Error", "{\"ok\":false,\"error\":\"" + json_escape_str(start_err) + "\"}");
+        } else if (method == "POST" && path == "/api/desktop/drop") {
+            // The engine's window posts the files dropped on it (REIMS_VGPU_WINDOW_HOST_DROP_URL).
+            std::vector<std::filesystem::path> files;
+            for (const auto& p : json_strings_of(extract_http_body(req), "paths")) {
+                std::error_code drop_ec;
+                std::filesystem::path f(p);
+                if (f.is_absolute() && std::filesystem::exists(f, drop_ec) && files.size() < 200) files.push_back(std::move(f));
+            }
+            const bool ok = !files.empty() && streamer.watching();
+            if (ok) streamer.drop_on_desktop(std::move(files));
+            resp = ok ? http_response(200, "OK", "{\"ok\":true}")
+                      : http_response(409, "Conflict", "{\"ok\":false,\"error\":\"macOS isn't ready, or there is no such file.\"}");
         } else if (method == "GET" && path == "/api/settings/start-menu-folder") {
             resp = http_response(200, "OK", std::string("{\"enabled\":") +
                                  (wsm::runtime::start_menu_folder_enabled() ? "true" : "false") + "}");
