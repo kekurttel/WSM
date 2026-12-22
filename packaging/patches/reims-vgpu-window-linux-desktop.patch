@@ -1,0 +1,263 @@
+diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
+index 08c88b9..9a44733 100644
+--- a/crates/reims-vgpu-window/src/env.rs
++++ b/crates/reims-vgpu-window/src/env.rs
+@@ -20,6 +20,9 @@
+ //!   value. Default: off.
+ //! - `REIMS_VGPU_WINDOW_HOST_DROP_TOKEN`: the bearer token such a post carries; empty is none.
+ //!   Default: none.
++//! - `REIMS_VGPU_WINDOW_RELEASE_KEY` (WSM, local): a letter, such as `g`: Ctrl+Alt and that key
++//!   let the keyboard and pointer go, and take them again, in place of Ctrl+Alt+Super (Linux and
++//!   Windows). Default: unset.
+ 
+ use std::sync::OnceLock;
+ 
+@@ -37,6 +40,8 @@ pub const REFRESH_RATE_MAX_HZ: f64 = 1000.0;
+ pub const HOST_DROP_URL_VAR: &str = "REIMS_VGPU_WINDOW_HOST_DROP_URL";
+ /// The host-drop post's bearer token's variable.
+ pub const HOST_DROP_TOKEN_VAR: &str = "REIMS_VGPU_WINDOW_HOST_DROP_TOKEN";
++/// The release key's variable (WSM, local).
++pub const RELEASE_KEY_VAR: &str = "REIMS_VGPU_WINDOW_RELEASE_KEY";
+ /// What the variables say.
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct Settings {
+@@ -44,6 +49,8 @@ pub struct Settings {
+     pub borderless: bool,
+     /// The host screen of each display, by port; empty when unset.
+     pub screens: Vec<usize>,
++    /// The letter that lets the keyboard go with Ctrl+Alt, in lower case; `None` when unset.
++    pub release_key: Option<char>,
+     /// Which window a display opens on macOS.
+     pub window_impl: WindowImpl,
+     /// The one refresh rate each display offers, in thousandths of a hertz; `None` when unset.
+@@ -81,6 +88,7 @@ impl Default for Settings {
+         Settings {
+             borderless: false,
+             screens: Vec::new(),
++            release_key: None,
+             window_impl: WindowImpl::AppKit,
+             refresh_mhz: None,
+             host_drop_url: None,
+@@ -154,6 +162,15 @@ fn host_drop_token(value: Option<&str>) -> Option<HostDropToken> {
+     }
+ }
+ 
++/// The one ASCII letter a value names, in lower case, spaces aside; else `None`.
++fn parse_release_key(value: Option<&str>) -> Option<char> {
++    let mut letters = value?.trim().chars();
++    match (letters.next(), letters.next()) {
++        (Some(letter), None) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
++        _ => None,
++    }
++}
++
+ /// Whether a switch's value turns it on.
+ fn parse_switch(value: &str) -> bool {
+     let value = value.trim();
+@@ -187,6 +204,7 @@ pub fn settings() -> &'static Settings {
+             );
+         }
+         Settings {
++            release_key: parse_release_key(var(RELEASE_KEY_VAR).as_deref()),
+             window_impl: parse_impl(var(IMPL_VAR).as_deref()),
+             refresh_mhz: parse_refresh_rate(var(REFRESH_RATE_VAR).as_deref()),
+             host_drop_token: host_drop_token(drop_token.as_deref()),
+diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
+index 3f0dacf..adf3f78 100644
+--- a/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
++++ b/crates/reims-vgpu-window/src/native/sdl_thread/input.rs
+@@ -179,6 +179,19 @@ fn fixed(points: f64) -> i32 {
+     }
+ }
+ 
++/// How far a pinch goes for each step of the guest's zoom ([`Input::pinch`]).
++const PINCH_STEP: f64 = 1.18;
++/// USB usages (page 0x07) of the pinch's shortcuts.
++const KEYPAD_PLUS: u16 = 0x57;
++const KEYPAD_MINUS: u16 = 0x56;
++const LEFT_COMMAND: u16 = 0xE3;
++
++/// The USB usage (page 0x07) of a lower-case ASCII letter's key.
++fn letter_usage(letter: char) -> u16 {
++    let index = u32::from(letter).saturating_sub(u32::from('a'));
++    0x04 + u16::try_from(index).unwrap_or(0)
++}
++
+ /// One window's input decisions (the module doc).
+ #[derive(Default)]
+ pub(crate) struct Input {
+@@ -186,6 +199,8 @@ pub(crate) struct Input {
+     keys: KeyState,
+     /// Whether the window holds the keyboard grab.
+     grab: Grab,
++    /// The scale of the pinch's last step, 1 as it begins (0 before the first).
++    pinched: f64,
+     /// The keys held as the release chord last let the keyboard grab go, in the order they went
+     /// down, until the window's line of the grab's letting go takes them ([`Self::take_chord`]).
+     chord: Vec<u16>,
+@@ -317,6 +332,17 @@ impl Input {
+     /// its grab, or a game's lock holds the pointer, in the host's OS's names for its keys
+     /// ([`grab::held_suffix`]); nothing otherwise.
+     pub(crate) fn title_suffix(&self) -> &'static str {
++        if let Some(letter) = crate::env::settings().release_key {
++            static SUFFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++            let held = (self.focused && self.holds_keyboard()) || self.game.is_on();
++            return if held {
++                SUFFIX.get_or_init(|| {
++                    format!(" - press Ctrl+Alt+{} to release", letter.to_ascii_uppercase())
++                })
++            } else {
++                ""
++            };
++        }
+         grab::held_suffix(
+             HOST_OS,
+             self.focused && self.holds_keyboard(),
+@@ -511,6 +537,45 @@ impl Input {
+         }
+     }
+ 
++    /// Two fingers pinched on a touchpad (WSM, local): `scale` is the fingers' distance over what it
++    /// was as the gesture began, as Wayland gives it and SDL's Wayland driver passes it on (its
++    /// header says since the last update); `None` as a gesture begins. QEMU has no gesture to give the guest, so each step of
++    /// [`PINCH_STEP`] is macOS's own zoom shortcut, Command with the keypad's + or -, which every
++    /// keyboard layout has at the same place.
++    pub(crate) fn pinch(&mut self, scale: Option<f64>) {
++        let Some(scale) = scale else {
++            self.pinched = 1.0;
++            return;
++        };
++        if self.question || !self.focused || !scale.is_finite() || scale <= 0.0 {
++            return;
++        }
++        if self.pinched <= 0.0 {
++            self.pinched = 1.0;
++        }
++        while scale >= self.pinched * PINCH_STEP {
++            self.pinched *= PINCH_STEP;
++            self.shortcut(KEYPAD_PLUS);
++        }
++        while scale <= self.pinched / PINCH_STEP {
++            self.pinched /= PINCH_STEP;
++            self.shortcut(KEYPAD_MINUS);
++        }
++    }
++
++    /// Command and `usage`, down and up; a Command key the person holds already stays theirs.
++    fn shortcut(&mut self, usage: u16) {
++        let command = !self.keys.held_modifiers().command;
++        if command {
++            self.out.push(ToHost::Key(KeyEvent::down(LEFT_COMMAND)));
++        }
++        self.out.push(ToHost::Key(KeyEvent::down(usage)));
++        self.out.push(ToHost::Key(KeyEvent::up(usage)));
++        if command {
++            self.out.push(ToHost::Key(KeyEvent::up(LEFT_COMMAND)));
++        }
++    }
++
+     /// The wheel turned (the module doc).
+     pub(crate) fn wheel(&mut self, wheel: Wheel, at: &At) {
+         if self.question {
+@@ -569,9 +634,30 @@ impl Input {
+             }
+             return Reaction::default();
+         }
++        // WSM (local): Ctrl+Alt and the key REIMS_VGPU_WINDOW_RELEASE_KEY names, which the guest
++        // never sees, let the keyboard go, and take it again.
++        let release_key = crate::env::settings().release_key;
++        if let Some(letter) = release_key {
++            let held = self.keys.held_modifiers();
++            if usage == letter_usage(letter) && held.control && held.option && !held.command {
++                if repeat {
++                    return Reaction::default();
++                }
++                if self.grab.holds_keyboard(HOST_OS) || self.game.is_on() {
++                    return self.release();
++                }
++                self.lift_keys();
++                return Reaction {
++                    held_changed: self.grab.focus_gained(),
++                };
++            }
++        }
+         if let Some(event) = self.keys.key_down(usage, repeat) {
+             self.out.push(ToHost::Key(event));
+         }
++        if release_key.is_some() {
++            return Reaction::default();
++        }
+         if self
+             .grab
+             .release_chord(self.keys.held_modifiers(), HOST_OS, self.game.is_on())
+@@ -956,6 +1042,34 @@ mod tests {
+         );
+     }
+ 
++    /// A pinch is Command and the keypad's + or -, a step at a time, and nothing without the
++    /// keyboard (WSM, local)
++    #[test]
++    fn a_pinch_zooms_the_guest_in_steps() {
++        let mut input = Input::new();
++        input.pinch(Some(2.0));
++        assert_eq!(input.take(), vec![], "no keyboard");
++        input.focus_gained();
++        input.pinch(None);
++        input.pinch(Some(1.1));
++        assert_eq!(input.take(), vec![], "not a step yet");
++        input.pinch(Some(1.2));
++        input.pinch(Some(1.25));
++        let step = |usage| {
++            vec![
++                ToHost::Key(KeyEvent::down(LEFT_COMMAND)),
++                ToHost::Key(KeyEvent::down(usage)),
++                ToHost::Key(KeyEvent::up(usage)),
++                ToHost::Key(KeyEvent::up(LEFT_COMMAND)),
++            ]
++        };
++        assert_eq!(input.take(), step(KEYPAD_PLUS));
++        input.pinch(None);
++        input.pinch(Some(0.8));
++        assert_eq!(input.take(), step(KEYPAD_MINUS));
++        assert_eq!((letter_usage('a'), letter_usage('g')), (0x04, 0x0A));
++    }
++
+     /// The release chord that lets the keyboard grab go keeps the keys held then, in the order
+     /// they went down, which the window's line of the letting go takes once; the chord again,
+     /// with the grab already let go, keeps none
+diff --git a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
+index d65f757..adf772b 100644
+--- a/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
++++ b/crates/reims-vgpu-window/src/native/sdl_thread/sdl.rs
+@@ -843,6 +843,17 @@ pub(crate) fn input_event(shell: &mut Shell, kind: u32, event: &SDL_Event) -> bo
+             shell.input.0.wheel(wheel, &at);
+             false
+         }
++        // WSM (local): a touchpad's pinch, the guest's zoom.
++        k if k == SDL_EVENT_PINCH_BEGIN.0 => {
++            shell.input.0.pinch(None);
++            false
++        }
++        k if k == SDL_EVENT_PINCH_UPDATE.0 => {
++            // SAFETY: a pinch event.
++            let scale = unsafe { event.pinch.scale };
++            shell.input.0.pinch(Some(f64::from(scale)));
++            false
++        }
+         k if k == SDL_EVENT_KEY_DOWN.0 || k == SDL_EVENT_KEY_UP.0 => {
+             // SAFETY: a key event.
+             let key = unsafe { event.key };
+diff --git a/crates/reims-vgpu-window/src/sdl/shell.rs b/crates/reims-vgpu-window/src/sdl/shell.rs
+index 3c6cde6..3bf0f08 100644
+--- a/crates/reims-vgpu-window/src/sdl/shell.rs
++++ b/crates/reims-vgpu-window/src/sdl/shell.rs
+@@ -367,6 +367,9 @@ pub(crate) fn event(event: &SDL_Event) {
+             event.button.windowID.0
+         },
+         k if k == SDL_EVENT_MOUSE_WHEEL.0 => unsafe { event.wheel.windowID.0 },
++        k if k == SDL_EVENT_PINCH_BEGIN.0 || k == SDL_EVENT_PINCH_UPDATE.0 => unsafe {
++            event.pinch.windowID.0
++        },
+         k if (k == SDL_EVENT_DROP_BEGIN.0
+             || k == SDL_EVENT_DROP_FILE.0
+             || k == SDL_EVENT_DROP_COMPLETE.0)

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WSM
+GenericName=Mac apps on Linux
+Comment=Run Mac apps in their own windows
+Exec=WsmManager
+Icon=io.github.mxhm11cr.WSM
+Terminal=false
+Categories=System;Emulator;
+Keywords=mac;macos;virtual machine;
+StartupWMClass=io.github.mxhm11cr.WSM

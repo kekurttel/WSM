@@ -1,0 +1,24 @@
+# Builds the checkout this file is in: `cd packaging/linux && makepkg -si`.
+pkgname=wsm
+pkgver=0.2.9
+pkgrel=1
+pkgdesc='Mac apps in their own windows on Linux'
+arch=('x86_64')
+url='https://github.com/mxhm11cr/WSM'
+license=('Apache-2.0')
+depends=('glibc' 'gcc-libs' 'glib2' 'gtk4' 'webkitgtk-6.0' 'libsoup3' 'libpipewire' 'libsecret' 'curl' 'openssl' 'dbus'
+         'libpng' 'zlib' 'vulkan-icd-loader' 'wayland' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'openssh' '7zip')
+makedepends=('cmake' 'ninja' 'pkgconf' 'wayland-protocols')
+optdepends=('libarchive: faster archive extraction' 'zenity: file dialogs and install progress'
+            'xdg-utils: open links')
+source=()
+
+build() {
+  cmake -S "$startdir/../.." -B "$srcdir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+  cmake --build "$srcdir/build" --target wsm wsmd wsmlaunch WsmManager
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

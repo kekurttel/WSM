@@ -49,3 +49,8 @@ reims-ctl (cargo install from reims-vgpu 26fbaaa67): reims-ctl-wsm.patch
 
 The local branches holding these trees: reims-vgpu `wsm` (and `wsm-3731afd`, the one before),
 its vendor/qemu `wsm` (and `wsm-4571bc5`), metal2vulkan-wsm `wsm-2b45a18`.
+
+Linux host: scripts/build-reims-vgpu.sh builds reims-vgpu 6f5b0c81a (QEMU 992d4da2a, metal2vulkan
+4e796a710, 2026-12-21) with the patches above but qemu-whpx-wsm.patch, and
+reims-vgpu-window-linux-desktop.patch: REIMS_VGPU_WINDOW_RELEASE_KEY=g makes Ctrl+Alt+G give the
+keyboard back and take it again, and a touchpad's pinch is macOS's zoom shortcut.

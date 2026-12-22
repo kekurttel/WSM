@@ -1,0 +1,73 @@
+name: WSM Linux CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsm-linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            image: ''
+          - name: Fedora
+            image: fedora:latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install dependencies (Ubuntu)
+        if: matrix.image == ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config git meson \
+            libgtk-4-dev libwebkitgtk-6.0-dev libpipewire-0.3-dev libsecret-1-dev libcurl4-openssl-dev \
+            libssl-dev libdbus-1-dev libglib2.0-dev libpng-dev zlib1g-dev libvulkan-dev libwayland-dev \
+            wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev \
+            libxcb-render0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            weston dbus desktop-file-utils openssh-client p7zip-full
+      - name: Newer wayland-protocols (24.04 has 1.34, WSM needs 1.39)
+        if: matrix.image == ''
+        run: |
+          git clone --depth 1 --branch 1.39 https://gitlab.freedesktop.org/wayland/wayland-protocols.git /tmp/wp
+          meson setup /tmp/wp/build /tmp/wp --prefix=/usr -Dtests=false
+          sudo meson install -C /tmp/wp/build
+      - name: Install dependencies (Fedora)
+        if: matrix.image != ''
+        run: |
+          dnf install -y cmake ninja-build gcc-c++ pkgconf-pkg-config git \
+            gtk4-devel webkitgtk6.0-devel pipewire-devel libsecret-devel libcurl-devel openssl-devel \
+            dbus-devel glib2-devel libpng-devel zlib-devel vulkan-loader-devel wayland-devel \
+            wayland-protocols-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel \
+            weston dbus-daemon desktop-file-utils openssh-clients 7zip
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build/linux
+      - name: Test
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          ctest --test-dir build/linux --output-on-failure --timeout 180
+      - name: Check that Linux sources don't include windows.h
+        run: scripts/check-linux-includes.sh build/linux
+      - name: Package
+        if: matrix.image == ''
+        run: |
+          cpack --config build/linux/CPackConfig.cmake -G DEB -B build/linux/packages

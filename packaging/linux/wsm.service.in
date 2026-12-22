@@ -1,0 +1,15 @@
+[Unit]
+Description=WSM service (Mac apps on Linux)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=notify
+ExecStart=@WSM_BINDIR@/wsmd
+# macOS keeps running when the daemon is replaced; wsmd shuts it down itself when it should.
+KillMode=process
+TimeoutStopSec=90
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

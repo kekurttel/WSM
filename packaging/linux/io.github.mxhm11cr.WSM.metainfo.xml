@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.mxhm11cr.WSM</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>WSM</name>
+  <summary>Mac apps in their own windows on Linux</summary>
+  <description>
+    <p>WSM runs macOS in a KVM virtual machine and shows each Mac app as its own window.
+    It ships no macOS: you supply the installer image.</p>
+  </description>
+  <launchable type="desktop-id">io.github.mxhm11cr.WSM.desktop</launchable>
+  <url type="homepage">https://github.com/mxhm11cr/WSM</url>
+  <developer id="io.github.mxhm11cr"><name>WSM contributors</name></developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.9" date="2026-12-22"/>
+  </releases>
+</component>
