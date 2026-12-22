@@ -1,10 +1,26 @@
 #include "wsm/recovery_script.hpp"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "wsm/platform/process.hpp"
+#include "wsm/platform/system.hpp"
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 
 namespace fs = std::filesystem;
+#ifndef _WIN32
+bool run(const fs::path& bash, const fs::path& script) {
+    wsm::platform::RunOptions o;
+    o.spawn.argv = {bash.string(), script.string()};
+    o.timeout_ms = 15000;
+    const auto r = wsm::platform::run(o);
+    return r.started && !r.timed_out && r.code == 0;
+}
+static unsigned own_pid() { return wsm::platform::process_id(); }
+#else
+static unsigned own_pid() { return GetCurrentProcessId(); }
 bool run(const fs::path& bash, const fs::path& script) {
     std::wstring command = L"\"" + bash.wstring() + L"\" \"" + script.wstring() + L"\"";
     STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
@@ -15,9 +31,10 @@ bool run(const fs::path& bash, const fs::path& script) {
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     return wait == WAIT_OBJECT_0 && code == 0;
 }
+#endif
 int main(int argc, char** argv) {
     if (argc != 2) return 1;
-    const auto base = fs::current_path() / ("wsm-transfer-test-" + std::to_string(GetCurrentProcessId()));
+    const auto base = fs::current_path() / ("wsm-transfer-test-" + std::to_string(own_pid()));
     if (fs::exists(base)) return 2;
     fs::create_directory(base);
     const auto target = base / "received-script.sh", marker = base / "executed", harness = base / "test.sh", error_log = base / "copy.log";

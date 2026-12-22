@@ -1,5 +1,11 @@
 #include "wsm/event_log.hpp"
+#ifdef _WIN32
 #include <windows.h>
+static unsigned long own_pid() { return GetCurrentProcessId(); }
+#else
+#include <unistd.h>
+static unsigned long own_pid() { return static_cast<unsigned long>(getpid()); }
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -18,7 +24,7 @@ int main() {
     CHECK(last_text_line("a\nE:\\qemu.exe: Failed to bind socket\n----\n\n") == "E:\\qemu.exe: Failed to bind socket");
     CHECK(last_text_line("\n \n").empty());
 
-    const fs::path root = fs::temp_directory_path() / ("wsm-log-test-" + std::to_string(GetCurrentProcessId()));
+    const fs::path root = fs::temp_directory_path() / ("wsm-log-test-" + std::to_string(own_pid()));
     fs::remove_all(root);
     const std::string r = root.string();
     append_log(r, "runtime.log", "one\ntwo\n");

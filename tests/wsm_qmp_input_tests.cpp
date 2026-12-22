@@ -1,40 +1,43 @@
 #include "wsm/qmp_unix.hpp"
-#include <winsock2.h>
-#include <afunix.h>
-#include <windows.h>
+#include "wsm/platform/socket.hpp"
 #include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <thread>
 
-static bool read_line(SOCKET socket, std::string& out) {
+using namespace wsm::platform;
+#ifdef _WIN32
+static unsigned long own_pid() { return GetCurrentProcessId(); }
+#else
+static unsigned long own_pid() { return static_cast<unsigned long>(getpid()); }
+#endif
+
+static bool read_line(Socket socket, std::string& out) {
     out.clear(); char c;
-    while (recv(socket, &c, 1, 0) == 1) {
+    while (recv_some(socket, &c, 1) == 1) {
         if (c == '\n') return true;
         if (c != '\r') out += c;
     }
     return false;
 }
-static void respond(SOCKET socket, const char* text) {
-    send(socket, text, static_cast<int>(std::strlen(text)), 0);
+static void respond(Socket socket, const char* text) {
+    send_all(socket, text, std::strlen(text));
 }
 
 int main() {
-    WSADATA winsock{};
-    if (WSAStartup(MAKEWORD(2, 2), &winsock)) return 1;
+    if (!net_init()) return 1;
     const auto path = (std::filesystem::temp_directory_path() /
-        ("wsm-qmp-input-test-" + std::to_string(GetCurrentProcessId()) + ".sock")).string();
-    if (std::filesystem::exists(path) || path.size() >= sizeof(SOCKADDR_UN{}.sun_path)) return 1;
-    SOCKET listener = socket(AF_UNIX, SOCK_STREAM, 0);
-    SOCKADDR_UN address{}; address.sun_family = AF_UNIX;
+        ("wsm-qmp-input-test-" + std::to_string(own_pid()) + ".sock")).string();
+    if (std::filesystem::exists(path) || path.size() >= sizeof(sockaddr_un{}.sun_path)) return 1;
+    Socket listener = open_socket(AF_UNIX);
+    sockaddr_un address{}; address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
-    if (listener == INVALID_SOCKET || bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 1)) return 1;
+    if (listener == kInvalidSocket || bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener, 1)) return 1;
     bool pressed = false, rejected_release = false, retried_release = false;
     std::thread server([&] {
-        SOCKET client = accept(listener, nullptr, nullptr);
-        DWORD timeout = 3000;
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        Socket client = accept_socket(listener);
+        set_recv_timeout(client, 3000);
         respond(client, "{\"QMP\":{}}\n");
         std::string request;
         if (read_line(client, request)) respond(client, "{\"return\":{}}\n");
@@ -48,12 +51,11 @@ int main() {
         }
         retried_release = read_line(client, request) && request.find("\"down\":false") != std::string::npos;
         if (retried_release) respond(client, "{\"return\":{}}\n");
-        closesocket(client);
+        close_socket(client);
     });
     const bool result = wsm::core::QmpUnixClient(path).send_key_combo({"ctrl", "c"}, 0);
-    server.join(); closesocket(listener);
+    server.join(); close_socket(listener);
     std::error_code ec; std::filesystem::remove(path, ec);
-    WSACleanup();
     if (!pressed || !rejected_release || !retried_release || result) return 1;
     std::cout << "QMP retries a rejected key release and reports the original error.\n";
 }

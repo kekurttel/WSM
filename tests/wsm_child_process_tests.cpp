@@ -2,6 +2,46 @@
 #include <iostream>
 #include <string>
 
+#ifndef _WIN32
+#include "wsm/platform/process.hpp"
+#include "wsm/platform/system.hpp"
+#include "wsm/process_identity.hpp"
+#include <filesystem>
+
+int main(int argc, char**) {
+    using namespace wsm::platform;
+    if (argc > 1) { for (;;) sleep_ms(1000); }
+    std::error_code ec;
+    const std::string self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
+    if (ec) return 1;
+    // A program that must outlive WSM, and one of WSM's own.
+    SpawnOptions outside_options;
+    outside_options.argv = {self, "--child"};
+    outside_options.owned = false;
+    Process outside = Process::spawn(outside_options);
+    if (!outside) return 1;
+    const auto cleanup_outside = [&] { outside.kill(); outside.wait(3000); };
+    if (!wsm::runtime::initialize_child_processes()) { cleanup_outside(); return 2; }
+    SpawnOptions owned_options;
+    owned_options.argv = {self, "--child"};
+    Process owned = Process::spawn(owned_options);
+    if (!owned) { cleanup_outside(); return 3; }
+    const bool identified = wsm::runtime::process_runs_executable(static_cast<uint32_t>(owned.pid()), self) &&
+                            !wsm::runtime::process_runs_executable(static_cast<uint32_t>(owned.pid()), "/bin/sh");
+    wsm::runtime::stop_child_processes();
+    const bool stopped = owned.wait(5000).has_value();
+    const bool unrelated_alive = outside.running();
+    std::string error;
+    Process rejected = Process::spawn(owned_options, &error);
+    const bool relaunch_blocked = !rejected && !error.empty();
+    if (rejected) { rejected.kill(); rejected.wait(3000); }
+    const bool gone = !wsm::runtime::process_runs_executable(static_cast<uint32_t>(owned.pid()), self);
+    cleanup_outside();
+    if (!identified || !stopped || !unrelated_alive || !relaunch_blocked || !gone) return 4;
+    std::cout << "Owned children stop, unrelated processes survive, relaunch is blocked.\n";
+    return 0;
+}
+#else
 int main(int argc, char**) {
     if (argc > 1) { Sleep(INFINITE); return 0; }
     wchar_t path[32768]{}; GetModuleFileNameW(nullptr, path, 32768);
@@ -37,3 +77,4 @@ int main(int argc, char**) {
     std::cout << "Owned children stop, unrelated processes survive, relaunch is blocked.\n";
     return 0;
 }
+#endif

@@ -1,6 +1,11 @@
 #include "wsm/macos27.hpp"
 #include "wsm/opencore_switch.hpp"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "wsm/platform/system.hpp"
+#include <sys/stat.h>
+#endif
 #include <iostream>
 
 using namespace wsm::runtime;
@@ -11,36 +16,64 @@ namespace fs = std::filesystem;
 static void put(const std::string& p, const std::string& t) { std::ofstream(p, std::ios::binary | std::ios::trunc) << t; }
 static std::string get(const std::string& p) { std::ifstream f(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
 
+static unsigned own_pid() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return wsm::platform::process_id();
+#endif
+}
+
+#ifndef _WIN32
+// An OpenCore image is mostly empty: its copy keeps the data and the holes.
+static int sparse_copy_tests() {
+    const fs::path base = fs::temp_directory_path() / ("wsm-sparse-" + std::to_string(own_pid()));
+    fs::create_directories(base);
+    const std::string from = (base / "a.img").string(), to = (base / "b.img").string();
+    const off_t size = 64 << 20;
+    { std::ofstream f(from, std::ios::binary); f << "head"; f.seekp(40 << 20); f << "middle"; }
+    fs::resize_file(from, static_cast<uintmax_t>(size));
+    put(to, "an older, longer file");
+    CHECK(copy_whole(from, to) && !fs::exists(to + ".tmp"));
+    struct stat st{};
+    CHECK(::stat(to.c_str(), &st) == 0 && st.st_size == size && st.st_blocks * 512 < size / 4);
+    CHECK(get(from) == get(to));
+    CHECK(!copy_whole((base / "missing").string(), to) && get(from) == get(to));   // a failed copy leaves the old one
+    fs::remove_all(base);
+    return 0;
+}
+#endif
+
 // Going back to 26 and returning, with reims-ctl changing the image in between.
 static int switch_tests() {
-    const fs::path base = fs::temp_directory_path() / ("wsm-oc-switch-" + std::to_string(GetCurrentProcessId()));
+    const fs::path base = fs::temp_directory_path() / ("wsm-oc-switch-" + std::to_string(own_pid()));
     fs::remove_all(base); fs::create_directories(base);
-    const std::string d = base.string(), toml = d + "\\vm.toml";
+    const std::string d = base.string(), toml = d + np("\\vm.toml");
     auto with = [](const std::string& f, const std::string& fmt) {
         return "name = \"x\"\n[q35]\nopencore = \"" + f + "\"\nopencore_format = \"" + fmt + "\"\nfirmware_code = \"F\"\n[gpu]\nopencore = \"no\"\n"; };
     std::string err;
 
-    put(toml, with("opencore.img", "raw")); put(d + "\\opencore.img", "27");
+    put(toml, with("opencore.img", "raw")); put(d + np("\\opencore.img"), "27");
     CHECK(!switch_opencore(d, true, err) && !err.empty());            // no 26 image: nothing changes
-    CHECK(get(toml) == with("opencore.img", "raw") && get(d + "\\opencore.img") == "27");
+    CHECK(get(toml) == with("opencore.img", "raw") && get(d + np("\\opencore.img")) == "27");
 
-    put(d + "\\" + kRecoveryOpenCore, "26");
+    put(d + np("\\") + kRecoveryOpenCore, "26");
     CHECK(!macos26_active(d) && switch_opencore(d, true, err) && macos26_active(d));
-    CHECK(get(toml) == with("opencore-26.qcow2", "qcow2") && get(d + "\\opencore-26.qcow2") == "26");
-    CHECK(get(d + "\\opencore-27.img") == "27" && !fs::exists(d + "\\opencore.img"));   // reims-ctl refuses a stray one
-    CHECK(get(d + "\\" + kRecoveryOpenCore) == "26" && switch_opencore(d, true, err));     // already there
+    CHECK(get(toml) == with("opencore-26.qcow2", "qcow2") && get(d + np("\\opencore-26.qcow2")) == "26");
+    CHECK(get(d + np("\\opencore-27.img")) == "27" && !fs::exists(d + np("\\opencore.img")));   // reims-ctl refuses a stray one
+    CHECK(get(d + np("\\") + kRecoveryOpenCore) == "26" && switch_opencore(d, true, err));     // already there
 
     // reims-ctl merges drivers into a raw image of its own while 26 runs.
-    put(d + "\\opencore.img", "26+gpu"); put(toml, with("opencore.img", "raw"));
+    put(d + np("\\opencore.img"), "26+gpu"); put(toml, with("opencore.img", "raw"));
     CHECK(macos26_active(d) && switch_opencore(d, false, err) && !macos26_active(d));
-    CHECK(get(toml) == with("opencore-27.img", "raw") && get(d + "\\opencore-26.img") == "26+gpu" && !fs::exists(d + "\\opencore.img"));
+    CHECK(get(toml) == with("opencore-27.img", "raw") && get(d + np("\\opencore-26.img")) == "26+gpu" && !fs::exists(d + np("\\opencore.img")));
     CHECK(switch_opencore(d, true, err) && get(toml) == with("opencore-26.img", "raw"));   // the newer one
 
     // 27 renewed whole, as qcow2: the older raw copy must not win.
     CHECK(switch_opencore(d, false, err));
-    put(d + "\\opencore.qcow2", "27new"); put(toml, with("opencore.qcow2", "qcow2"));
+    put(d + np("\\opencore.qcow2"), "27new"); put(toml, with("opencore.qcow2", "qcow2"));
     CHECK(!macos26_active(d) && switch_opencore(d, true, err) && switch_opencore(d, false, err));
-    CHECK(get(toml) == with("opencore-27.qcow2", "qcow2") && get(d + "\\opencore-27.qcow2") == "27new");
+    CHECK(get(toml) == with("opencore-27.qcow2", "qcow2") && get(d + np("\\opencore-27.qcow2")) == "27new");
 
     put(toml, "[q35]\nopencore = \"opencore-27.qcow2\"\n");          // no format line: refuse, change nothing
     CHECK(!switch_opencore(d, true, err) && toml_opencore(get(toml)) == "opencore-27.qcow2");
@@ -114,8 +147,15 @@ int main() {
     CHECK(b.kind == BuildLine::Fail && b.detail == "exit 3: no space");
     CHECK(parse_build_output("WSM27-BUILD: OK fetch\n", "stage").kind == BuildLine::None);   // another step's line
     CHECK(parse_build_output("WSM27-BUILD: MAYBE stage\n", "stage").kind == BuildLine::None);
+#ifdef _WIN32
     CHECK(work_disk_extra_args("D:\\WSM,x\\work.qcow2") ==
           "-drive 'file=D:/WSM,,x/work.qcow2,if=none,id=wsmwork,format=qcow2,cache=writeback' -device virtio-blk-pci,drive=wsmwork");
+#else
+    CHECK(work_disk_extra_args("/data/WSM,x/work.qcow2") ==
+          "-drive 'file=/data/WSM,,x/work.qcow2,if=none,id=wsmwork,format=qcow2,cache=writeback' -device virtio-blk-pci,drive=wsmwork");
+    CHECK(work_disk_extra_args("/a\\b's/w").find("-drive 'file=/a\\b'\\''s/w,if=none") == 0);   // a backslash is part of the name
+    if (int rc = sparse_copy_tests()) return rc;
+#endif
     const auto st = build_state_json("laydown", "failed", "SHA \"x\"\nline2");
     CHECK(build_state_field(st, "step") == "laydown" && build_state_field(st, "state") == "failed");
     CHECK(build_state_field(st, "error") == "SHA \"x\"\nline2" && build_state_field(st, "detail").empty());
