@@ -399,16 +399,22 @@ void WindowStreamer::apply_guest_desktop_profile(bool on) {
     // Desktop mode shows macOS as a Mac does: the Dock (rootless mode hides it for good, so it
     // stays out of cropped app windows) and the icons on the desktop. Dock and Finder restart
     // only when something changed. /Library/WSM/desktop-mode tells wsm-trim.sh to leave them.
+    // Only WSM's own hiding (a delay of a day) is undone: a Dock the user hides for a moment's delay
+    // was shown again at every start. Their settings wait in com.wsm.dock while app windows are used.
     const std::string cmd = on
         ? "sudo -n mkdir -p /Library/WSM; sudo -n touch /Library/WSM/desktop-mode; d=0; f=0; "
-          "if [ \"$(defaults read com.apple.dock autohide 2>/dev/null)\" != 0 ]; then "
-          "defaults write com.apple.dock autohide -bool false; defaults delete com.apple.dock autohide-delay 2>/dev/null; "
-          "defaults delete com.apple.dock autohide-time-modifier 2>/dev/null; d=1; fi; "
+          "if [ \"$(defaults read com.apple.dock autohide-delay 2>/dev/null)\" = 86400 ]; then "
+          "[ \"$(defaults read com.wsm.dock autohide 2>/dev/null)\" = 1 ] && h=true || h=false; defaults write com.apple.dock autohide -bool $h; "
+          "for k in autohide-delay autohide-time-modifier; do v=$(defaults read com.wsm.dock $k 2>/dev/null) && "
+          "defaults write com.apple.dock $k -float $v || defaults delete com.apple.dock $k 2>/dev/null; done; d=1; fi; "
           "if [ \"$(defaults read com.apple.finder CreateDesktop 2>/dev/null)\" != 1 ]; then "
           "defaults write com.apple.finder CreateDesktop -bool true; f=1; fi; "
           "[ $d = 1 ] && killall Dock 2>/dev/null; [ $f = 1 ] && killall Finder 2>/dev/null; true"
         : "sudo -n rm -f /Library/WSM/desktop-mode; d=0; f=0; "
-          "if [ \"$(defaults read com.apple.dock autohide 2>/dev/null)\" != 1 ]; then "
+          "if [ \"$(defaults read com.apple.dock autohide 2>/dev/null)\" != 1 ] || "
+          "[ \"$(defaults read com.apple.dock autohide-delay 2>/dev/null)\" != 86400 ]; then "
+          "for k in autohide autohide-delay autohide-time-modifier; do v=$(defaults read com.apple.dock $k 2>/dev/null) && "
+          "defaults write com.wsm.dock $k -float $v || defaults delete com.wsm.dock $k 2>/dev/null; done; "
           "defaults write com.apple.dock autohide -bool true; defaults write com.apple.dock autohide-delay -float 86400; "
           "defaults write com.apple.dock autohide-time-modifier -float 0; d=1; fi; "
           "if [ \"$(defaults read com.apple.finder CreateDesktop 2>/dev/null)\" != 0 ]; then "
