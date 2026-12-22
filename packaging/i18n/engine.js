@@ -10,17 +10,30 @@
     return maps[loc];
   };
   let locale = "en";
+  // The host the pages run on. WSM's window shows the pages of its own PC, so the browser's word
+  // is right from the first text on; wsmd's status confirms it (wsmPlatform below).
+  let onLinux = /^Linux/.test(navigator.platform || "");
+  // What a Linux host says instead of a text that names Windows: [text, already translated].
+  const forLinux = (body) => {
+    const own = LINUX_TEXTS.get(body.replace(/\s+/g, " "));
+    if (own) return own[locale] ? [own[locale], true] : [own.en, false];
+    for (const [pattern, replacement] of LINUX_PATTERNS)
+      if (pattern.test(body)) return [body.replace(pattern, replacement), false];
+    return [body, false];
+  };
   const translate = (value) => {
-    if (locale === "en" || !TABLES[locale]) return value;
+    if (!onLinux && (locale === "en" || !TABLES[locale])) return value;
     const leading = value.match(/^\s*/)[0];
-    const body = value.trim();
+    let body = value.trim(), done = false;
     const trailing = body ? value.match(/\s*$/)[0] : "";
     if (!body) return value;
+    if (onLinux) [body, done] = forLinux(body);
+    if (done || locale === "en" || !TABLES[locale]) return leading + body + trailing;
     const m = tableOf(locale);
     if (m.has(body)) return leading + m.get(body) + trailing;
     for (let i = 0; i < PATTERNS.length; i++)
       if (PATTERNS[i].test(body)) return leading + body.replace(PATTERNS[i], DYNAMIC[locale][i]) + trailing;
-    return value;
+    return leading + body + trailing;
   };
 
   const textSource = new WeakMap();
@@ -83,7 +96,7 @@
     if (document.body) walk(document.body);
   }
 
-  // The saved choice, else Windows' display languages in order: exact (pt-BR), then by language
+  // The saved choice, else the desktop's display languages in order: exact (pt-BR), then by language
   // (de-AT -> de, zh-TW -> zh-CN, pt-PT -> pt-BR), else English.
   const selectLocale = () => {
     let saved = "";
@@ -98,6 +111,13 @@
       if (same) return same[0];
     }
     return "en";
+  };
+
+  // The pages call this with the "platform" of wsmd's status; nothing changes when it's missing.
+  window.wsmPlatform = (name) => {
+    if (!name || (name === "linux") === onLinux) return;
+    onLinux = name === "linux";
+    if (document.body) walk(document.body);
   };
 
   document.addEventListener("change", (event) => {

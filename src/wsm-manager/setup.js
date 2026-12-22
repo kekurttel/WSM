@@ -29,6 +29,7 @@ function syncRail(step) {
 
 // Steps slide out to the left and the next slides in from the right.
 async function go(step) {
+  clearTimeout(S.poll);
   if (pane.children.length && !reduceMotion) {
     pane.classList.remove("in"); pane.classList.add("out");
     await new Promise((r) => setTimeout(r, 200));
@@ -48,6 +49,52 @@ function foot(...buttons) {
     b.textContent = label; b.onclick = fn; b.disabled = !!disabled; f.appendChild(b);
   }
   pane.appendChild(f); return f;
+}
+
+const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// A command the user runs in a terminal, with a button that copies it.
+const commandRow = (command) => `<div class="command"><code>${escapeHtml(command)}</code><button class="btn" type="button" data-copy>Copy</button></div>`;
+async function copyCommand(button) {
+  const code = button.parentElement.querySelector("code");
+  let ok = true;
+  try { await navigator.clipboard.writeText(code.textContent); }
+  catch {
+    const range = document.createRange(); range.selectNodeContents(code);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    ok = document.execCommand("copy");   // refused: it stays selected for the user to copy
+  }
+  button.textContent = ok ? "Copied" : "Select and copy";
+  setTimeout(() => { button.textContent = "Copy"; }, 2000);
+}
+pane.addEventListener("click", (event) => { const b = event.target.closest("[data-copy]"); if (b) copyCommand(b); });
+
+// Linux: what macOS needs of this PC (the checks of `wsm doctor`), with the command that fixes each
+// one. The user runs it: WSM changes nothing on the PC here.
+async function showChecks() {
+  const box = document.getElementById("host-checks");
+  const checks = (await api("/api/setup/checks").catch(() => ({}))).checks;
+  if (!checks || !box.isConnected) return;
+  const missing = checks.some((c) => c.state !== "ok");
+  const mark = { ok: "✓", note: "!", fail: "✕" };
+  box.innerHTML = `<details class="host-checks" ${missing ? "open" : ""}>
+    <summary>${missing ? "This PC needs a look before macOS runs well" : "This PC has everything macOS needs"}</summary>
+    <ul>${checks.map((c) => `<li class="${c.state}"><span aria-hidden="true">${mark[c.state] || ""}</span><div><b>${escapeHtml(c.name)}</b> <span>${escapeHtml(c.text)}</span>
+      ${c.fix ? commandRow(c.fix) : ""}</div></li>`).join("")}</ul>
+    ${missing ? `<button class="btn quiet" type="button" id="check-again">Check again</button>` : ""}
+  </details>`;
+  const again = document.getElementById("check-again");
+  if (again) again.onclick = () => { again.disabled = true; showChecks(); };
+}
+
+// The installer the user makes in a terminal: setup goes on by itself once it is there.
+function waitForInstaller() {
+  S.poll = setTimeout(async () => {
+    const plan = await api("/api/setup/plan").catch(() => null);
+    if (S.step !== "review") return;
+    if (plan && plan.installer_required === false) { S.env = plan; await go("review"); }
+    else waitForInstaller();
+  }, 5000);
 }
 
 const ICON = {
@@ -92,27 +139,45 @@ const VIEWS = {
   async review() {
     S.env = S.env || await api("/api/setup/plan");
     const e = S.env || {};
+    window.wsmPlatform?.(e.platform);
     const reuse = e.reuse_installer;
+    // Linux: WSM doesn't download macOS there, so setup waits until the user chose an installer.
+    const needsInstaller = !!e.installer_required;
+    // Also a runtime that is made already: there is nothing left to fetch.
+    const nothingToDownload = reuse || (e.download_bytes === 0 && !needsInstaller);
     const lowSpace = typeof e.free_bytes === "number" && e.free_bytes < (e.disk_needed_bytes || 40e9);
     const whpxUnavailable = e.whpx_ready === false;
     const DRIVE_KIND = { nvme: "NVMe SSD (fast)", ssd: "SSD (fast)", hdd: "Hard disk (slow)", usb: "USB drive (slow)" };
+    const chooseButton = `<button class="btn ${needsInstaller ? "primary" : "quiet"}" id="choose-installer" type="button" title="A macOS offline installer WSM downloaded before, on this PC or another one">Use an installer I already have…</button>`;
     pane.innerHTML = `
       <h2>Ready when you are</h2>
-      <p class="lede">${reuse
+      <p class="lede">${nothingToDownload
         ? "Everything needed is already on this PC, so nothing will be downloaded."
         : "The runtime is downloaded directly from Apple."}</p>
       <dl class="facts">
         <div class="fact"><dt>Runtime</dt><dd>${e.macos_name || "macOS Tahoe"}</dd></div>
-        <div class="fact"><dt>Download</dt><dd>${reuse ? "Nothing" : gb(e.download_bytes || 0)}</dd></div>
+        ${needsInstaller ? `<div class="fact"><dt>Installer</dt><dd>Not chosen yet</dd></div>`
+          : `<div class="fact"><dt>Download</dt><dd>${nothingToDownload ? "Nothing" : gb(e.download_bytes || 0)}</dd></div>`}
         <div class="fact"><dt>Space needed</dt><dd>About ${gb(e.disk_needed_bytes || 40e9)} on ${e.drive || "F:"} during setup, about 20 GB afterwards</dd></div>
         <div class="fact"><dt>Free space</dt><dd>${e.free_bytes ? gb(e.free_bytes) : "—"}</dd></div>
         ${DRIVE_KIND[e.drive_kind] ? `<div class="fact"><dt>Drive</dt><dd>${DRIVE_KIND[e.drive_kind]}</dd></div>` : ""}
       </dl>
+      ${needsInstaller ? `<div class="warn installer-help">
+        <p>No installer yet? Make one from Apple's own files: run this in a terminal, with the tool WSM's runtime is built on. It downloads macOS from Apple (13 to 20 GB).</p>
+        ${e.installer_command ? commandRow(e.installer_command) : `<p>The runtime's tools aren't installed yet: the list below has the command.</p>`}
+        <p>Setup notices the finished file by itself. If the download stops, run the same command again: it goes on where it stopped.</p>
+        <div class="installer-actions">${chooseButton}</div>
+        <details><summary>How to get an installer</summary>
+          <p>Open a terminal, paste the command and press Enter. How long it takes depends on your connection.</p>
+          <p>The result is one file ending in -offline-installer.img. If you have one from another PC, choose it with the button instead.</p>
+        </details>
+      </div>` : ""}
+      <div id="host-checks"></div>
       <div id="drive-speed"></div>
       <p class="fine" id="storage-path"></p>
       <button class="btn quiet" id="choose-storage" type="button">Choose storage location…</button>
       ${e.storage_custom ? `<button class="btn quiet" id="default-storage" type="button">Use default location</button>` : ""}
-      ${reuse ? "" : `<button class="btn quiet" id="choose-installer" type="button" title="A macOS offline installer WSM downloaded before, on this PC or another one">Use an installer I already have…</button>`}
+      ${reuse || needsInstaller ? "" : chooseButton}
       <button class="btn quiet" id="open-existing" type="button" title="A macOS runtime made by WSM before: moved from another PC or drive, or a backup">Open an existing runtime…</button>
       <p class="lede">Takes about ${e.minutes || 45} minutes. Keep using your PC meanwhile; keep it plugged in and awake.</p>
       <p class="fine">By selecting Install you agree to Apple's
@@ -187,6 +252,8 @@ const VIEWS = {
       note.textContent = "This PC has an ARM processor. Windows can't run Intel macOS directly on it, so WSM emulates the processor: setup takes several hours and apps run several times slower than on an Intel or AMD PC.";
       pane.appendChild(note);
     }
+    if (e.platform === "linux") showChecks();
+    if (needsInstaller) waitForInstaller();
     if (whpxUnavailable) {
       const warning = document.createElement("div"); warning.className = "err";
       warning.textContent = e.whpx_problem || "Windows Hypervisor Platform is not available. Turn it on in Windows Features and restart Windows. If it still does not work, check virtualization in BIOS/UEFI and ensure the Windows hypervisor can start.";
@@ -197,7 +264,7 @@ const VIEWS = {
       warning.textContent = `There isn't enough free space on ${e.drive || "this drive"}: setup needs about ${gb(e.disk_needed_bytes || 40e9)} and ${gb(e.free_bytes || 0)} is free. Free some space or choose another storage location.`;
       pane.appendChild(warning);
     }
-    foot(["Install", () => { S.accepted = true; startInstall(); }, true, lowSpace || whpxUnavailable],
+    foot(["Install", () => { S.accepted = true; startInstall(); }, true, lowSpace || whpxUnavailable || needsInstaller],
          ...(whpxUnavailable ? [["Check again", async () => { S.env = null; await go("review"); }]] : []),
          ["Back", () => go("runtime")]);
   },
@@ -308,7 +375,11 @@ async function poll() {
 
 (async () => {
   const s = await api("/api/setup/progress");
+  window.wsmPlatform?.(s.platform);
   if (s.state && s.state !== "idle" && s.state !== "failed" && s.state !== "ready") { S.accepted = true; go("install"); }
+  // macOS is there: an old tab or bookmark of this page offered to install it all over again. Only
+  // Settings' Repair comes here on purpose.
+  else if (s.state === "ready" && location.hash !== "#done" && !new URLSearchParams(location.search).has("repair")) location.replace("/");
   else go(location.hash === "#done" ? "done" : "welcome");
 })();
 

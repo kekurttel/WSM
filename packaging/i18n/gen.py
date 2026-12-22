@@ -1,5 +1,8 @@
 # Builds src/wsm-manager/i18n.js from the English strings, the Chinese table and one numbered
 # translation file per language (N|text, dN|pattern replacement). Every line must be there.
+# linux.json holds what a Linux host says instead of the texts that name Windows: ["texts"] the whole
+# English text and its Linux version per language ("en" where a language has none), ["patterns"] the
+# same for English texts with changing parts. A text can have only "en" and "tr": English elsewhere.
 import json, sys, os
 here = os.path.dirname(os.path.abspath(__file__))
 keys = json.load(open(os.path.join(here, 'keys.json'), encoding='utf-8'))[:187]
@@ -22,6 +25,11 @@ for code, _ in langs[2:]:
         if '$1' not in r: sys.exit('%s: d%d has no $1' % (code, i))
     tables[code] = [t[i] for i in range(len(keys))]
     dyns[code] = [d[i] for i in range(len(pats))]
+linux = json.load(open(os.path.join(here, 'linux.json'), encoding='utf-8'))
+codes = {code for code, _ in langs}
+for src, by in linux['texts']:
+    if 'en' not in by or set(by) - codes: sys.exit('linux.json: bad languages for %r' % src)
+    if len(by) != 1 and set(by) != {'en', 'tr'} and set(by) != codes: sys.exit('linux.json: %r misses %s' % (src, sorted(codes - set(by))))
 dump = lambda v: json.dumps(v, ensure_ascii=False)
 out = ['"use strict";',
  '// WSM Manager\'s localization: English is the source; the other languages translate its strings.',
@@ -38,6 +46,8 @@ out.append('  const DYNAMIC = {')
 for code, _ in langs[1:]:
     out.append('    ' + dump(code) + ': ' + dump(dyns[code]) + ',')
 out.append('  };')
+out.append('  const LINUX_TEXTS = new Map(' + dump(linux['texts']) + ');')
+out.append('  const LINUX_PATTERNS = ' + dump(linux['patterns']) + '.map(([p, r]) => [new RegExp(p), r]);')
 out.append(open(os.path.join(here, 'engine.js'), encoding='utf-8').read().rstrip('\n'))
 out.append('})();')
 dest = sys.argv[1]

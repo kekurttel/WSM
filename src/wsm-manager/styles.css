@@ -91,6 +91,7 @@ button, a, input { font: inherit; color: inherit; }
 button { cursor: default; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-sm); }
+.pane h2:focus-visible { outline: none; }   /* focused by the page for screen readers, not by the user */
 
 /* ---------- ambient aurora (behind the content well) ----------
    Still, and without a blur filter: drifting window-sized layers blurred by 70 px, under the
@@ -341,6 +342,7 @@ body.dropping .drop-card .arrow { animation-play-state: running; }
 .row-sub { color: var(--ink-2); font-size: var(--t-sm); margin-top: 3px; max-width: 52ch; line-height: 1.45; }
 .row > :last-child { flex: none; }
 .usb-list { padding: 0 18px 14px; max-width: none; }
+.usb-problem { margin: 0 0 8px; overflow-wrap: anywhere; user-select: text; }
 .tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font: 600 var(--t-xs)/1.6 var(--text); color: var(--accent); background: var(--accent-soft); vertical-align: 1px; }
 /* On/off switches (the buttons keep their On/Off text for screen readers) */
 .btn.switch {
@@ -365,6 +367,8 @@ body.dropping .drop-card .arrow { animation-play-state: running; }
 .status-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 18%, transparent); flex: none; }
 .status-mem { grid-column: 1 / -1; }
 .status-mem .meter { width: 100%; }
+.status-screen { grid-column: 1 / -1; justify-self: start; display: block; max-width: 100%; max-height: 180px; border-radius: 8px; border: 1px solid var(--line); }
+.status-screen[hidden] { display: none; }
 .password-settings { padding: 16px 18px; }
 .password-line { display: flex; gap: 8px; margin-top: 12px; }
 .password-line input, .password-form input { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--glass-strong); padding: 8px 10px; }
@@ -522,6 +526,25 @@ body.dropping .drop-card .arrow { animation-play-state: running; }
 .foot { margin-top: 30px; display: flex; gap: 8px; align-items: center; }
 .err { margin-top: 20px; padding: 14px 16px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent); color: var(--bad); max-width: 560px; animation: shake .45s var(--ease); }
 .warn { margin-top: 16px; padding: 12px 16px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); color: var(--ink); max-width: 560px; }
+.installer-help { margin: 0 0 16px; max-width: 600px; font-size: var(--t-base); line-height: 1.5; }
+.installer-help p { margin: 0 0 8px; }
+.installer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.pane > .btn { flex-shrink: 0; }   /* a review longer than the window scrolls; its buttons keep their height */
+.installer-help code { display: block; margin: 0 0 10px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--hover); font-family: ui-monospace, monospace; font-size: var(--t-sm); user-select: all; overflow-wrap: anywhere; }
+.command { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.command code { flex: 1; min-width: 0; margin: 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--hover); font-family: ui-monospace, monospace; font-size: var(--t-sm); user-select: all; overflow-wrap: anywhere; }
+.installer-help details { margin-top: 12px; }
+.installer-help details p { margin-top: 8px; }
+.installer-help summary, .host-checks summary { cursor: pointer; }
+.host-checks { margin: 0 0 16px; max-width: 600px; padding: 12px 16px; border-radius: var(--r-md); background: var(--hover); border: 1px solid var(--line); }
+.host-checks ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.host-checks li { display: flex; gap: 10px; padding: 5px 0; font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.host-checks li > div { flex: 1; min-width: 0; }
+.host-checks li > span { flex: 0 0 1em; }
+.host-checks li b { color: var(--ink); }
+.host-checks li .command { margin: 6px 0 4px; }
+.host-checks li.note > span, .host-checks li.fail > span { color: var(--warn); font-weight: 700; }
+.installer-help a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 
 /* ---------- small windows ---------- */
@@ -639,6 +662,7 @@ body.dropping .drop-card .arrow { animation-play-state: running; }
 .empty-note b { color: var(--ink); font-size: var(--t-md); }
 .empty-note[hidden] { display: none; }
 .password-line input { font: inherit; letter-spacing: .08em; }
+.restore-line input { letter-spacing: normal; }
 .nav-item.on { background: linear-gradient(180deg, #3d6bff, #2c56ea); color: #fff; }
 .nav-item:not(.on):hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .settings-main { background: color-mix(in srgb, var(--solid) 35%, transparent); }

@@ -379,7 +379,7 @@ async function addBuiltin(b) {
 }
 
 async function installFile(path) {
-  const name = path.split(/[\\/]/).pop();
+  const name = path.split(path.startsWith("/") ? "/" : /[\\/]/).pop();   // a Linux file name may hold a backslash
   let r;
   try { r = await api("/api/apps/install", { method: "POST", body: path }); }
   catch { toast("WSM's background service isn't responding. Close and reopen WSM.", "bad"); return; }
@@ -389,7 +389,7 @@ async function installFile(path) {
   pollInstall();
 }
 
-// Installs can also start from File Explorer, so the library always watches for them.
+// Installs can also start from the file manager, so the library always watches for them.
 let installTimer;
 async function pollInstall() {
   clearTimeout(installTimer);
@@ -496,7 +496,7 @@ function setSettings(open) {
   $("settings").setAttribute("aria-hidden", String(!open));
   $("scrim").hidden = !open;
   requestAnimationFrame(() => $("scrim").classList.toggle("show", open));
-  if (open) { $("close-settings").focus(); refreshAutoStart(); refreshUsbDevices(); refreshResources().then(refreshDisplay); refreshGraphics(); refreshUpdate(); refreshIdleShutdown(); refreshDesktopMode(); refreshStartMenuFolder(); refreshUiScale(); }
+  if (open) { $("close-settings").focus(); refreshAutoStart(); refreshUsbDevices(); refreshResources().then(refreshDisplay); refreshGraphics(); refreshUpdate(); refreshIdleShutdown(); refreshDesktopMode(); refreshStartMenuFolder(); refreshUiScale(); refreshRestorePoints(); }
   else {
     $("runtime-password").value = ""; $("runtime-password").type = "password";
     $("show-runtime-password").textContent = "Show";
@@ -713,6 +713,10 @@ async function refreshUpdate() {
   b.disabled = !!(u.checking || u.installing);
   if (u.installing) { note.textContent = `Installing WSM ${u.latest}… WSM closes and opens again.`; b.textContent = "Updating"; }
   else if (u.checking) { note.textContent = "Checking for updates…"; b.textContent = "Checking"; }
+  // The next two are Linux only: an AppImage replaces itself and is used from the next start; any
+  // other package is updated by its package manager, so WSM only shows where the release is.
+  else if (u.restart_needed) { note.textContent = "The update is installed. Quit WSM from its tray icon and open it again to use it."; b.textContent = "Updated"; b.disabled = true; }
+  else if (u.available && u.self_update === false) { note.textContent = `WSM ${u.latest} is available. Update it with your package manager, or download it.`; b.textContent = "Open release"; }
   else if (u.available) { note.textContent = `WSM ${u.latest} is available.` + (u.winget ? " It installs through winget." : ""); b.textContent = `Update to ${u.latest}`; }
   else if (u.error) { note.textContent = u.error; b.textContent = "Check now"; }
   else if (u.checked_at) { note.textContent = `Up to date. Last checked ${new Date(u.checked_at * 1000).toLocaleString()}.`; b.textContent = "Check now"; }
@@ -721,8 +725,15 @@ async function refreshUpdate() {
   if (u.checking && $("settings").classList.contains("open")) updatePoll = setTimeout(refreshUpdate, 1500);
 }
 $("update-action").onclick = async () => {
+  if (updateState?.available && updateState.self_update === false) {
+    const a = document.createElement("a");
+    a.href = updateState.page; a.target = "_blank"; a.rel = "noopener";
+    a.click();
+    return;
+  }
   if (updateState?.available) {
-    if (!confirm(`Install WSM ${updateState.latest} now? macOS shuts down and WSM closes during the update. Save your work in Mac apps first.`)) return;
+    if (!confirm(updateState.self_update ? `Install WSM ${updateState.latest} now? It is used the next time WSM starts; nothing closes now.`
+      : `Install WSM ${updateState.latest} now? macOS shuts down and WSM closes during the update. Save your work in Mac apps first.`)) return;
     $("update-action").disabled = true;
     const r = await api("/api/update/install", { method: "POST" });
     if (!r.ok) toast(r.error || "The update couldn't be started.", "bad");
@@ -779,12 +790,35 @@ async function refreshDesktopMode() {
   try { r = await api("/api/settings/desktop-mode"); } catch { return; }
   const b = $("desktop-mode-toggle");
   b.setAttribute("aria-pressed", String(!!r.enabled)); b.textContent = r.enabled ? "On" : "Off";
-  $("open-desktop-row").hidden = !r.enabled;
+  const g = $("gpu-desktop-toggle");
+  $("gpu-desktop-row").hidden = r.gpu_desktop === undefined;
+  g.setAttribute("aria-pressed", String(!!r.gpu_desktop)); g.textContent = r.gpu_desktop ? "On" : "Off";
+  $("open-desktop-row").hidden = !r.enabled && !r.gpu_desktop;
+  $("mac-mode-notes").hidden = !!r.gpu_desktop;   // they are about Mac mode's window
 }
-$("desktop-mode-toggle").onclick = async () => {
-  const b = $("desktop-mode-toggle"); const on = b.getAttribute("aria-pressed") !== "true";
+async function setGpuDesktop(on) {
+  const r = await api("/api/settings/gpu-desktop", { method: "POST", body: on ? "on" : "off" });
+  if (!r.ok) toast(r.error || "Couldn't change the setting.", "bad");
+  return r;
+}
+$("gpu-desktop-toggle").onclick = async () => {
+  const b = $("gpu-desktop-toggle"); const on = b.getAttribute("aria-pressed") !== "true";
+  if (state.runtime !== "stopped" && !confirm("Restart macOS now to change the mode? Open Mac apps will close.")) return;
   b.disabled = true;
   try {
+    const r = await setGpuDesktop(on);
+    if (r.ok) toast(r.restarting ? "macOS is restarting in the new mode." : "Saved. It applies the next time macOS starts.");
+  } catch { toast("Couldn't change the setting.", "bad"); }
+  b.disabled = false;
+  refreshDesktopMode(); refreshRuntime();
+};
+$("desktop-mode-toggle").onclick = async () => {
+  const b = $("desktop-mode-toggle"); const on = b.getAttribute("aria-pressed") !== "true";
+  const gpu = $("gpu-desktop-toggle").getAttribute("aria-pressed") === "true";
+  if (on && gpu && state.runtime !== "stopped" && !confirm("Restart macOS now to change the mode? Open Mac apps will close.")) return;
+  b.disabled = true;
+  try {
+    if (on && gpu && !(await setGpuDesktop(false)).ok) { b.disabled = false; return; }
     const r = await api("/api/settings/desktop-mode", { method: "POST", body: on ? "on" : "off" });
     if (!r.ok) toast("Couldn't change the setting.", "bad");
     else toast(on ? "macOS now opens as one desktop window." : "Mac apps open in their own windows again.");
@@ -798,6 +832,7 @@ $("open-desktop").onclick = async () => {
   try {
     const r = await api("/api/desktop/open", { method: "POST" });
     if (!r.ok) toast(r.error || "Couldn't open the macOS desktop.", "bad");
+    else if (r.own_window) toast(r.own_window === "open" ? "The Mac desktop is already open in the engine's own window." : "macOS is starting in the engine's own window.");
   } catch { toast("Couldn't open the macOS desktop.", "bad"); }
   b.disabled = false;
 };
@@ -864,6 +899,8 @@ async function refreshUsbDevices() {
         await refreshUsbDevices();
       };
       row.append(name, button); list.appendChild(row);
+      // Linux: why WSM can't open this device, and what to do about it.
+      if (d.problem) { const why = document.createElement("div"); why.className = "usb-problem"; why.textContent = d.problem; list.appendChild(why); }
     }
   } catch { list.textContent = "Couldn't list USB devices."; }
 }
@@ -920,6 +957,7 @@ async function refreshRuntime() {
   try {
     const [vm, setup, wins] = await Promise.all([api("/api/vm/status"), api("/api/provision/status"), api("/api/windows")]);
     if (seq !== runtimeSeq) return;
+    window.wsmPlatform?.(vm.platform);
     state.runtime = setup && setup.vm_exists === false ? "not_installed" : vm.state;
     state.setup = setup;
     state.running = new Set(Array.isArray(wins) ? wins.map((w) => w.title) : []);
@@ -952,7 +990,90 @@ async function checkStorage() {
 
 $("free-space").onclick = async () => {
   const r = await api("/api/vm/compact", { method: "POST" }).catch(() => null);
-  toast(r && r.ok ? "WSM will free up space the next time no Mac app is open for a few minutes." : "Couldn't schedule that. Try again.", r && r.ok ? "ok" : "bad");
+  toast(r && r.ok ? "WSM will free up space the next time no Mac app is open for a few minutes." : (r && r.error) || "Couldn't schedule that. Try again.", r && r.ok ? "ok" : "bad");
+};
+
+// ---------- the Mac screen on the status card ----------
+// One picture is 6 MB of screen inside the runtime: every 5 s at most, only while macOS runs and
+// the card is in view.
+let screenAsked = 0;
+async function refreshScreen() {
+  const img = $("rt-screen"), card = img.closest(".status-card");
+  if (state.runtime !== "ready") { img.hidden = true; return; }
+  if (document.hidden || !$("settings").classList.contains("open") || !card.offsetParent || Date.now() - screenAsked < 5000) return;
+  screenAsked = Date.now();
+  try {
+    const r = await fetch(`${API}/api/setup/frame`);
+    if (!r.ok) throw 0;
+    const url = URL.createObjectURL(await r.blob()), old = img.src;
+    img.onload = () => { img.hidden = state.runtime !== "ready"; if (old.startsWith("blob:")) URL.revokeObjectURL(old); };
+    img.src = url;
+  } catch { img.hidden = true; }
+  screenAsked = Date.now();
+}
+setInterval(refreshScreen, 1000);
+
+// ---------- restore points ----------
+const RESTORE_BUSY = { take: "Creating the restore point…", restore: "Going back to the restore point…", delete: "Deleting the restore point…" };
+const RESTORE_DONE = { take: "Restore point created.", restore: "macOS is back as it was in the restore point.", delete: "Restore point deleted." };
+let restoreWaiting = false;   // this page started one, so its end is told
+async function refreshRestorePoints() {
+  let r;
+  try { r = await api("/api/restore-points"); } catch { return; }
+  $("restore-points").hidden = !r.installed;
+  if (!r.installed) return;
+  $("restore-create").disabled = r.busy;
+  $("restore-message").textContent = r.busy ? RESTORE_BUSY[r.action] || "" : r.error || r.list_error || "";
+  if (r.busy) {
+    restoreWaiting = true;
+    document.querySelectorAll("#restore-list button").forEach((b) => { b.disabled = true; });
+    checkAgain(refreshRestorePoints, 1500);
+    return;
+  }
+  if (restoreWaiting) {
+    restoreWaiting = false;
+    toast(r.error || RESTORE_DONE[r.action], r.error ? "bad" : "ok");
+    if (!r.error && r.action === "take") $("restore-name").value = "";
+  }
+  $("restore-list").replaceChildren(...(r.points || []).map((p) => {
+    const row = document.createElement("div"); row.className = "row";
+    const text = document.createElement("div"), title = document.createElement("div"), sub = document.createElement("div");
+    title.className = "row-title"; title.textContent = p.name;
+    sub.className = "row-sub"; sub.textContent = `${p.taken} · ${p.size}`;
+    text.append(title, sub);
+    const buttons = document.createElement("div"); buttons.className = "status-actions";
+    const button = (label, action, question) => {
+      const b = document.createElement("button"); b.className = "btn"; b.type = "button"; b.textContent = label;
+      b.onclick = () => { if (confirm(question)) restorePoint(action, p.name); };
+      return b;
+    };
+    buttons.append(button("Restore", "restore", `Go back to "${p.name}" (${p.taken})?\n\nEverything that changed in macOS since then is lost: apps, files and settings.`), " ",
+      button("Delete", "delete", `Delete the restore point "${p.name}"?\n\nYou can't go back to it afterwards. macOS stays as it is now.`));
+    row.append(text, buttons);
+    return row;
+  }));
+}
+async function restorePoint(action, name) {
+  $("restore-create").disabled = true;
+  try {
+    const now = await api("/api/restore-points");
+    if (now.running) {
+      if (!confirm("macOS must be shut down first. Shut it down now? Open Mac apps will close.")) return;
+      $("restore-message").textContent = "Shutting down macOS…";
+      const s = await api("/api/vm/stop", { method: "POST" });
+      refreshRuntime();
+      if (!s.ok) { toast(s.error || "Couldn't shut down the runtime.", "bad"); return; }
+    }
+    const r = await api(`/api/restore-points/${action}`, { method: "POST", body: name });
+    if (r.ok) restoreWaiting = true;
+    else toast(r.error || "Couldn't do that. Try again.", "bad");
+  } catch { toast("Couldn't do that. Try again.", "bad"); }
+  finally { refreshRestorePoints(); }
+}
+$("restore-create").onclick = () => {
+  const name = $("restore-name").value.trim();
+  if (!name) { toast("Give the restore point a name first.", "bad"); $("restore-name").focus(); return; }
+  restorePoint("take", name);
 };
 
 // macOS 27 is built from the macOS 26 it was installed over, which stays on the disk. Once 27
@@ -1136,7 +1257,7 @@ setInterval(() => {
   });
 }, 1000);
 
-// Deep link: WsmManager.exe --settings opens straight to Settings.
+// Deep link: WsmManager --settings opens straight to Settings.
 if (location.hash === "#settings") setSettings(true);
 
 // Endless animations pause while the window is hidden or in the background: each animated frame

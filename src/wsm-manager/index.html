@@ -132,12 +132,20 @@
               <div><div class="row-title">Mac mode</div><div class="row-sub">Show the whole macOS desktop, with its menu bar, Dock and desktop icons, in one window, instead of giving each Mac app its own Windows window.</div></div>
               <button class="btn switch" id="desktop-mode-toggle" type="button" role="switch" aria-pressed="false">Off</button>
             </div>
+            <div class="row" id="gpu-desktop-row" hidden>
+              <div>
+                <div class="row-title">GPU desktop</div>
+                <div class="row-sub">Show the whole macOS desktop in the engine's own window, drawn straight by your graphics card: the smoothest picture. WSM opens no other Mac windows then. Replaces Mac mode; changing it restarts macOS.</div>
+                <div class="row-sub">Shut macOS down from its Apple menu or from WSM. Closing the engine's window asks "Turn off the VM?", which is like pulling the plug. Ctrl+Alt+Super releases the keyboard.</div>
+              </div>
+              <button class="btn switch" id="gpu-desktop-toggle" type="button" role="switch" aria-pressed="false">Off</button>
+            </div>
             <div class="row" id="open-desktop-row" hidden>
               <div><div class="row-title">Mac desktop</div><div class="row-sub">Brings the Mac desktop window back after you close it. Opening a Mac app does too.</div></div>
               <button class="btn" id="open-desktop" type="button">Open</button>
             </div>
           </div>
-          <div class="group-card">
+          <div class="group-card" id="mac-mode-notes">
             <div class="row"><div><div class="row-title">Fullscreen</div><div class="row-sub">F11 or Alt+Enter switches the Mac desktop between a window and the whole screen.</div></div></div>
             <div class="row"><div><div class="row-title">Closing the window</div><div class="row-sub">Closing it only hides the desktop: your Mac apps keep running, and macOS rests when nothing is open.</div></div></div>
             <div class="row"><div><div class="row-title">Screen size</div><div class="row-sub">Settings &gt; Performance &gt; Mac screen sets the desktop's size. This PC's own screen size fills a monitor without black bars.</div></div></div>
@@ -159,6 +167,7 @@
               <div class="row-sub" id="rt-mem">—</div>
               <div class="meter" aria-hidden="true"><i id="rt-meter"></i></div>
             </div>
+            <img class="status-screen" id="rt-screen" alt="The Mac screen now" hidden />
           </div>
           <div class="group-card">
             <div class="row" id="storage-row" hidden>
@@ -190,8 +199,20 @@
             </div>
             <div class="row">
               <div><div class="row-title">Repair macOS</div><div class="row-sub">Installs macOS again. Files in your Windows folders are kept.</div></div>
-              <a class="btn" href="/setup">Repair</a>
+              <a class="btn" href="/setup?repair">Repair</a>
             </div>
+          </div>
+          <div class="group-card" id="restore-points" hidden>
+            <div class="row">
+              <div>
+                <div class="row-title">Restore points</div>
+                <div class="row-sub">Keep macOS as it is now, with its apps and files, and go back to it later. macOS is shut down for it. A restore point takes more space the more macOS changes after it.</div>
+                <div class="password-line restore-line"><input id="restore-name" type="text" maxlength="64" placeholder="Name, such as Before the update" aria-label="Name of the restore point" autocomplete="off" /></div>
+                <div class="row-sub" id="restore-message" role="status" aria-live="polite"></div>
+              </div>
+              <button class="btn" id="restore-create" type="button">Create</button>
+            </div>
+            <div id="restore-list"></div>
           </div>
         </section>
 
