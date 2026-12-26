@@ -75,7 +75,9 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1495,6 +1497,11 @@ int main() {
 
     std::atomic<bool> app_scan_busy{false};
     std::atomic<uint64_t> foreground_requests{0};
+#ifndef _WIN32
+    std::mutex file_opens_mu;   // files on their way to a Mac app; no value yet = still busy
+    std::map<uint64_t, std::optional<std::string>> file_opens;
+    uint64_t last_file_open = 0;
+#endif
 
     // Keeps the runtime warm, like a phone keeps apps in memory: boot it in the background once
     // (so the first app opens in seconds, not minutes), and pause it (vCPUs stopped, no CPU use)
@@ -2814,6 +2821,52 @@ int main() {
                                      ",\"ms\":" + std::to_string(tick_ms() - t0) +
                                      ",\"runtime_state\":\"" + std::string(wsm::runtime::rt_state_name(runtime.status().state)) + "\"}");
             }
+#ifndef _WIN32
+        } else if (method == "POST" && path == "/api/apps/open-files") {
+            // Body: an app's id, then the full path of each file, one a line (the file manager's
+            // "Open with", after it launched the app). macOS may still have to start, or to ask the
+            // user something: the answer is a job, which GET tells the end of.
+            std::istringstream lines(extract_http_body(req));
+            std::string id, line;
+            std::getline(lines, id);
+            std::vector<std::filesystem::path> files;
+            while (std::getline(lines, line)) if (!line.empty() && line.front() == '/') files.emplace_back(line);
+            wsm::runtime::AppBundleInfo info;
+            if (!apps.find(id, info)) {
+                resp = http_response(404, "Not Found", "{\"ok\":false,\"error\":\"App not found\"}");
+            } else if (files.empty()) {
+                resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"No file was named.\"}");
+            } else {
+                ++foreground_requests;
+                uint64_t job;
+                {
+                    std::lock_guard<std::mutex> lk(file_opens_mu);
+                    job = ++last_file_open;
+                    file_opens[job] = std::nullopt;
+                }
+                std::thread([&streamer, &file_opens_mu, &file_opens, job, id = info.id, files] {
+                    for (int i = 0; i < 600 && !streamer.watching(); ++i) sleep_ms(1000);
+                    const std::string problem = streamer.watching() ? streamer.open_files(id, files) : "macOS didn't start in time to open the file.";
+                    std::lock_guard<std::mutex> lk(file_opens_mu);
+                    file_opens[job] = problem;
+                    while (file_opens.size() > 50) file_opens.erase(file_opens.begin());   // nobody asked about those
+                }).detach();
+                resp = http_response(200, "OK", "{\"ok\":true,\"job\":" + std::to_string(job) + "}");
+            }
+        } else if (method == "GET" && path == "/api/apps/open-files") {   // ?job=N
+            const uint64_t job = query.rfind("job=", 0) == 0 ? std::strtoull(query.c_str() + 4, nullptr, 10) : 0;
+            std::lock_guard<std::mutex> lk(file_opens_mu);
+            const auto it = file_opens.find(job);
+            if (it == file_opens.end()) {
+                resp = http_response(404, "Not Found", "{\"ok\":false,\"error\":\"WSM doesn't know what became of the file.\"}");
+            } else if (!it->second) {
+                resp = http_response(200, "OK", "{\"ok\":true,\"running\":true}");
+            } else {
+                resp = http_response(200, "OK", it->second->empty() ? std::string("{\"ok\":true,\"running\":false}")
+                                                                    : "{\"ok\":false,\"running\":false,\"error\":\"" + json_escape_str(*it->second) + "\"}");
+                file_opens.erase(it);
+            }
+#endif
         } else if (method == "POST" && path == "/api/apps/check") {
             // The app was opened but no window came (#155): why, in words the user can act on.
             std::string app_id = extract_http_body(req);

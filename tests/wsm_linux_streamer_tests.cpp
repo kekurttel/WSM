@@ -353,7 +353,8 @@ case "$cmd" in
   "exec /bin/zsh -s")
     while IFS= read -r line; do
       printf '%s\n' "$line" >> "$d/shell.log"
-      case "$line" in *TEST_HANG*) sleep 1000 ;; *TEST_FAIL*) echo "no such thing"; echo "__WSM_RC__ 3"; continue ;; esac
+      case "$line" in *TEST_HANG*) sleep 1000 ;; *TEST_FAIL*) echo "no such thing"; echo "__WSM_RC__ 3"; continue ;;
+        *TEST_NOPERM*) echo "head: Operation not permitted"; echo "__WSM_RC__ 1"; continue ;; esac
       echo "__WSM_RC__ 0"
     done ;;
   TEST_LINES) printf 'one\r\ntwo\nthree'; exit 7 ;;
@@ -667,8 +668,18 @@ static void test_files(WindowStreamer& s) {
     const fs::path other = g_dir / "other file.txt";
     write_file(other, "x");
     s.open_dropped_files(A, {other});
-    CHECK(until([] { return read_file(g_dir / "shell.log").find("open -b com.apple.TextEdit \"$HOME/Downloads/WSM/other_file.txt\"") != std::string::npos; }));
-    CHECK(read_file(g_dir / "scp.log").find(other.string() + " wsm@127.0.0.1:Downloads/WSM/other_file.txt") != std::string::npos);
+    CHECK(until([] { return read_file(g_dir / "shell.log").find("open -b com.apple.TextEdit \"$HOME/FromLinux/other_file.txt\"") != std::string::npos; }));
+    CHECK(read_file(g_dir / "scp.log").find(other.string() + " wsm@127.0.0.1:FromLinux/other_file.txt") != std::string::npos);
+    CHECK(read_file(g_dir / "shell.log").find("chmod a-w \"$HOME/FromLinux/other_file.txt\"") != std::string::npos);
+    // What the file manager's "Open with" is told.
+    CHECK(s.open_files("com.apple.TextEdit", {home / "Documents" / "a $b.txt"}).empty());
+    CHECK(!s.open_files("com.apple.TextEdit", {g_dir / "no such file"}).empty());
+    CHECK(!s.open_files("x; reboot", {other}).empty());
+    // macOS refuses the share: it is made to ask, and the app isn't opened with what it can't read.
+    write_file(home / "Documents" / "TEST_NOPERM.txt", "x");
+    CHECK(s.open_files("com.apple.TextEdit", {home / "Documents" / "TEST_NOPERM.txt"}).find("Network Volumes") != std::string::npos);
+    CHECK(read_file(g_dir / "exec.log").find("-e 'end run' \"$HOME/Linux/Home/Documents/TEST_NOPERM.txt\"") != std::string::npos);
+    CHECK(read_file(g_dir / "shell.log").find("open -b com.apple.TextEdit \"$HOME/Linux/Home/Documents/TEST_NOPERM.txt\"") == std::string::npos);
     CHECK(read_file(g_dir / "shell.log").find("Windows") == std::string::npos);
 }
 

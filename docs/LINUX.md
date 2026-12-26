@@ -52,6 +52,12 @@ By default macOS gets your home folder and the drives mounted under `/run/media`
 
 Each appears in `~/Linux` under its own name. The list applies at once; an empty one shares nothing. An empty file `runtime/config/share-off` turns sharing off.
 
+### Opening files in Mac apps
+
+Mac apps are in the file manager's **Open With** (under "Other application" for types a program here opens already), and files can be dropped on their windows. A file macOS sees through the shared folders opens in place: saving writes your file. Any other opens as a locked copy in `~/FromLinux`.
+
+The first time, macOS asks whether "sshd-keygen-wrapper", which is how WSM talks to it, may access files on a network volume: that is your shared folders. Choose **Allow**. To change it later, open System Settings > Privacy & Security > Files & Folders in the Mac.
+
 ## Environment variables
 
 | Variable | Effect |

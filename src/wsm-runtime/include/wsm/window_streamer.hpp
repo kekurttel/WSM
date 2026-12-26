@@ -204,6 +204,13 @@ public:
     // shared Windows drive are opened in place (~/Windows/C/...), so saving writes the Windows
     // file; anything else (network shares, sharing off) is copied to ~/Downloads first.
     void open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths);
+#ifndef _WIN32
+    // Files of this PC in a Mac app (dropped on its window, or the file manager's "Open with"). In
+    // place where macOS sees them, so saving writes this PC's file; others as a locked copy in
+    // ~/FromLinux. "" = opened, else what to tell the user. Waits while macOS asks the user whether
+    // WSM may use the shared folders, which it does once: not for the thread that serves requests.
+    std::string open_files(const std::string& bundle, const std::vector<std::filesystem::path>& paths);
+#endif
     // Files dropped on the GPU desktop's window, which is the engine's own (Linux): copied to
     // ~/FromLinux in macOS and shown in Finder; disk images and packages open.
     void drop_on_desktop(std::vector<std::filesystem::path> paths);
@@ -327,6 +334,9 @@ private:
     std::string host_keyboard_;
     std::mutex keyboard_sync_mu_;   // one change at a time
     void sync_guest_keyboard();
+#ifndef _WIN32
+    std::string shared_file_problem(const std::string& file);   // "" = macOS reads it
+#endif
     std::mutex sh_mu_;
 #ifdef _WIN32
     void* sh_proc_ = nullptr;   // persistent ssh + zsh -s

@@ -105,8 +105,17 @@ int open_app(const std::string& id, const std::vector<std::string>& files) {
         ++count;
     }
     if (!count) return 0;
-    const auto opened = client::request("POST", "/api/apps/open-files", list, 60000);
-    return refused(opened) ? fail(reason(opened, "WSM couldn't open the file in the app. Drop it on the app's window instead.")) : 0;
+    const char* const failed = "WSM couldn't open the file in the app. Open it from Finder instead.";
+    const auto started = client::request("POST", "/api/apps/open-files", list, 60000);
+    if (refused(started)) return fail(reason(started, failed));
+    const std::string job = "/api/apps/open-files?job=" + std::to_string(static_cast<uint64_t>(client::json_number(started.body, "job")));
+    for (int silent = 0;;) {   // macOS may be starting, or asking the user whether WSM may use the shared folders
+        platform::sleep_ms(300);
+        const auto st = client::request("GET", job);
+        silent = st ? 0 : silent + 1;
+        if (silent > 20) return fail("WSM's service stopped while it opened the file.");
+        if (st && !client::json_true(st.body, "running")) return refused(st) ? fail(reason(st, failed)) : 0;
+    }
 }
 
 } // namespace

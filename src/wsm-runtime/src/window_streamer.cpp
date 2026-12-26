@@ -749,6 +749,16 @@ std::string dq_home(const std::string& p) {
     return o + "\"";
 }
 
+// A file's name for its copy in ~/FromLinux, which scp's far side and a shell see. Empty = none.
+std::string guest_file_name(const std::filesystem::path& path) {
+    std::string safe;
+    for (char c : utf8_of(path.filename())) {
+        const auto u = static_cast<unsigned char>(c);
+        safe += (u >= 0x80 || std::isalnum(u) || c == '.' || c == '-' || c == '_') ? c : '_';
+    }
+    return safe.empty() || safe[0] == '-' ? std::string() : safe;
+}
+
 #ifdef _WIN32
 std::string known_folder_guest(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
@@ -771,6 +781,69 @@ void WindowStreamer::reveal_windows_drives() {
     quick("mkdir -p ~/" WSM_SHARE "; open ~/" WSM_SHARE, nullptr, 15000);
 }
 
+#ifndef _WIN32
+void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths) {
+    GuestWin g;
+    if (!lookup(host_window_id, g) || paths.empty()) return;
+    background([this, bundle = g.bundle, paths] {
+        if (const std::string problem = open_files(bundle, paths); !problem.empty())
+            wsm::core::log_event(root_, wsm::core::LogLevel::Warn, "drop", problem);
+    });
+}
+
+std::string WindowStreamer::open_files(const std::string& bundle, const std::vector<std::filesystem::path>& paths) {
+    for (char c : bundle)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) return "This app has no usable name in macOS.";
+    bool share_on;
+    { std::lock_guard<std::mutex> lk(share_mu_); share_on = share_on_ && !share_url_.empty(); }
+    if (share_on) mount_share();
+    std::string args;
+    for (const auto& path : paths) {
+        std::error_code ec;
+        std::string guest = share_on ? guest_path_of_host(path) : std::string();
+        if (!guest.empty()) {
+            if (const std::string problem = shared_file_problem(dq_home(guest)); !problem.empty()) return problem;
+        } else if (std::filesystem::is_regular_file(path, ec)) {
+            const std::string name = guest_file_name(path);
+            if (name.empty()) return "macOS can't use this file's name: " + path.filename().string();
+            const std::string copy = dq_home("$HOME/FromLinux/" + name);
+            // Locked: changes saved to a copy would look like changes to the file itself.
+            if (quick("mkdir -p ~/FromLinux && rm -f " + copy, nullptr, 15000) != 0 || !copy_to_guest(path.string(), "FromLinux/" + name) ||
+                quick("chmod a-w " + copy, nullptr, 15000) != 0)
+                return "The file couldn't be copied into macOS: " + path.string();
+            guest = "$HOME/FromLinux/" + name;
+        } else {
+            return "macOS doesn't see this folder: " + path.string();
+        }
+        args += " " + dq_home(guest);
+    }
+    if (args.empty()) return {};
+    std::string out;
+    // Finder: show the items; any other app: open them with it.
+    const std::string open = bundle == "com.apple.finder" ? "open -R" : bundle.empty() ? "open" : "open -b " + bundle;
+    if (quick(open + args, &out, 60000) == 0) return {};
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return "macOS couldn't open the file" + (out.empty() ? "." : ": " + out);
+}
+
+// macOS keeps network volumes, which the share is one of, from what comes over SSH until the user
+// allows it: the app would then say "You don't have permission". Plain reads are refused without a
+// question; AppleScript's "read" puts it. `file` is quoted already.
+std::string WindowStreamer::shared_file_problem(const std::string& file) {
+    const std::string read = "( if [ -d " + file + " ]; then ls " + file + "; else head -c 1 " + file + "; fi 2>&1 >/dev/null )";
+    std::string out;
+    if (quick(read, &out, 20000) == 0) return {};
+    if (out.find("not permitted") != std::string::npos) {
+        guest_exec("osascript -e 'on run a' -e 'read (POSIX file (item 1 of a)) for 1' -e 'end run' " + file, nullptr, 5 * 60 * 1000);
+        if (quick(read, &out, 20000) == 0) return {};
+        if (out.find("not permitted") != std::string::npos)
+            return "macOS doesn't let WSM use your shared folders. In the Mac, open System Settings > Privacy & Security > "
+                   "Files & Folders and turn on Network Volumes for sshd-keygen-wrapper.";
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return "macOS couldn't read the file" + (out.empty() ? "." : ": " + out);
+}
+#else
 void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths) {
     GuestWin g;
     if (!lookup(host_window_id, g) || paths.empty()) return;
@@ -806,6 +879,7 @@ void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vect
         else quick("open" + args, nullptr, 20000);
     });
 }
+#endif
 
 void WindowStreamer::drop_on_desktop(std::vector<std::filesystem::path> paths) {
     background([this, paths = std::move(paths)] {
@@ -819,12 +893,8 @@ void WindowStreamer::drop_on_desktop(std::vector<std::filesystem::path> paths) {
                 mount_share();
                 guest = guest_path_of_host(path);
             } else if (std::filesystem::is_regular_file(path, ec)) {
-                std::string safe;
-                for (char c : utf8_of(path.filename())) {
-                    const auto u = static_cast<unsigned char>(c);
-                    safe += (u >= 0x80 || std::isalnum(u) || c == '.' || c == '-' || c == '_') ? c : '_';
-                }
-                if (safe.empty() || safe[0] == '-' || !copy_to_guest(path.string(), "FromLinux/" + safe)) {
+                const std::string safe = guest_file_name(path);
+                if (safe.empty() || !copy_to_guest(path.string(), "FromLinux/" + safe)) {
                     wsm::core::LogTo(root_, "runtime.log", wsm::core::LogLevel::Warn, "drop") << "a dropped file couldn't be copied into macOS";
                     continue;
                 }
