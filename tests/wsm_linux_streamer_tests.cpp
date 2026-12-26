@@ -809,6 +809,7 @@ int main() {
     platform::set_env("HOME", (g_dir / "home").string());
     platform::set_env("XDG_RUNTIME_DIR", (g_dir / "run").string());
     for (const char* v : {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "WAYLAND_DISPLAY", "DISPLAY", "WSM_ROOT", "WSM_STREAM_SCREENDUMPS"}) ::unsetenv(v);
+    ::setenv("WSM_ROOT", (g_dir / "root").c_str(), 1);   // not the settings of the WSM these are built in
     write_file(g_dir / "home/Documents/a $b.txt", "x");
     write_file(config / "runtime-ready.json", "{}");
     write_file(config / "guest/id_ed25519", "not a key");
