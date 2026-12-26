@@ -1,6 +1,7 @@
 #pragma once
 // Linux keys -> the Windows virtual-key codes WSM's protocol carries, as the Windows host sends them.
 #include <cstdint>
+#include <string>
 
 struct xkb_context;
 struct xkb_keymap;
@@ -31,6 +32,7 @@ public:
     //    the layout, go back through MapVirtualKey.
     uint32_t vk(uint32_t evdev) const;
     bool repeats(uint32_t evdev) const;
+    std::string layout_name() const;           // of the layout in use, as xkb calls it: "Spanish (Latin American)"
 
 private:
     uint32_t base_sym(uint32_t evdev) const;   // unshifted, in the layout in use

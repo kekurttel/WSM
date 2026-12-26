@@ -69,6 +69,8 @@ public:
     // set_guest_clipboard puts Windows' clipboard text on the Mac pasteboard.
     void set_on_guest_clipboard(std::function<void(const std::string&)> f) { on_guest_clipboard_ = std::move(f); }
     void set_guest_clipboard(const std::string& text);
+    // The PC's keyboard layout by its xkb name: macOS gets the same one (host_keyboard.hpp).
+    void set_host_keyboard(const std::string& name);
     // The Windows drives in macOS at ~/Windows (WebDavServer's URL; on a Linux host the user's home
     // folder and drives, at ~/Linux); mounted each time the runtime
     // comes up, unmounted when switched off. Safe to call any time.
@@ -321,6 +323,10 @@ private:
     bool share_on_ = false;
     std::mutex clip_mu_;
     std::string last_clip_;
+    std::mutex keyboard_mu_;
+    std::string host_keyboard_;
+    std::mutex keyboard_sync_mu_;   // one change at a time
+    void sync_guest_keyboard();
     std::mutex sh_mu_;
 #ifdef _WIN32
     void* sh_proc_ = nullptr;   // persistent ssh + zsh -s

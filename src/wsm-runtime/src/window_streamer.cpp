@@ -11,6 +11,7 @@
 #include "wsm/window_focus.hpp"
 #include "wsm/ssh_port.hpp"
 #include "wsm/host_probe.hpp"
+#include "wsm/host_keyboard.hpp"
 #include "wsm/host_timezone.hpp"
 #include "wsm/paths.hpp"
 #include "wsm/platform/keys.hpp"
@@ -613,6 +614,26 @@ void WindowStreamer::set_guest_clipboard(const std::string& text) {
     });
 }
 
+void WindowStreamer::set_host_keyboard(const std::string& name) {
+    {
+        std::lock_guard<std::mutex> lk(keyboard_mu_);
+        host_keyboard_ = name;
+    }
+    background([this] { sync_guest_keyboard(); });
+}
+
+void WindowStreamer::sync_guest_keyboard() {
+    if (!watching_.load()) return;   // the watcher calls again once macOS is up
+    std::lock_guard<std::mutex> turn(keyboard_sync_mu_);
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lk(keyboard_mu_);
+        name = host_keyboard_;       // the latest one, however many changes are waiting here
+    }
+    if (const std::string command = guest_keyboard_command(name); !command.empty() && guest_exec(command, nullptr, 20000) != 0)
+        wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows") << "macOS didn't take the keyboard layout \"" << name << "\"\n";
+}
+
 bool WindowStreamer::launch_app(const std::string& app, std::string& err, const std::string& bundle_path) {
     bool has_window = false;
     {
@@ -1181,6 +1202,7 @@ void WindowStreamer::watch_loop() {
                             quick("mkdir -p ~/Library/Caches/WSM/icons ~/Library/Caches/WSM/inbox", nullptr, 15000);
                             if (const std::string set_zone = guest_timezone_command(host_timezone()); !set_zone.empty())
                                 guest_exec(set_zone, nullptr, 20000);
+                            sync_guest_keyboard();
                             if (copy_to_guest(wsm::core::wsm_asset(root_, "src/wsm-guest/agent/wsm-trim.sh"), "Library/Caches/WSM/wsm-trim.sh")) {
                                 std::string out;
                                 int trc = guest_exec("zsh ~/Library/Caches/WSM/wsm-trim.sh", &out, 120000);

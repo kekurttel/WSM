@@ -735,6 +735,12 @@ void Engine::key(uint32_t evdev, uint32_t code, bool pressed, bool repeat) {
     send_key(*w, code, pressed, repeat);
 }
 
+void Engine::keyboard_layout(const std::string& name) {
+    if (name.empty() || name == keyboard_layout_) return;
+    keyboard_layout_ = name;
+    if (callbacks_.on_keyboard_layout) callbacks_.on_keyboard_layout(name);
+}
+
 void Engine::release_keys() {
     std::set<uint32_t> codes;
     for (const auto& [evdev, code] : keys_) if (!swallowed_keys_.count(evdev)) codes.insert(code);

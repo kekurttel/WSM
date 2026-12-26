@@ -169,6 +169,7 @@ public:
     void focus_out(Window& w);
     void key(uint32_t evdev, uint32_t vk, bool pressed, bool repeat);
     void release_keys();                            // the desktop took the keyboard for a while
+    void keyboard_layout(const std::string& name);  // the layout in use, whenever it may have changed
     uint64_t last_focused() const { return last_focused_; }   // the app window used last
     bool key_down(uint32_t evdev) const { return keys_.count(evdev) != 0; }
     // Client-area pixels. Buttons: 0 left, 1 right, 2 middle, 3 and 4 the side buttons.
@@ -229,6 +230,7 @@ private:
 
     // Event-loop thread.
     InputCallbacks callbacks_;
+    std::string keyboard_layout_;
     std::unique_ptr<Backend> backend_;
     std::map<uint64_t, std::unique_ptr<Window>> windows_;
     uint64_t focused_ = 0;                   // has the keyboard
