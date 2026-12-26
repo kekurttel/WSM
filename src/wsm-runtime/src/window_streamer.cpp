@@ -834,8 +834,11 @@ std::string WindowStreamer::shared_file_problem(const std::string& file) {
     std::string out;
     if (quick(read, &out, 20000) == 0) return {};
     if (out.find("not permitted") != std::string::npos) {
-        guest_exec("osascript -e 'on run a' -e 'read (POSIX file (item 1 of a)) for 1' -e 'end run' " + file, nullptr, 5 * 60 * 1000);
+        const int asked = guest_exec("osascript -e 'on run a' -e 'read (POSIX file (item 1 of a)) for 1' -e 'end run' " + file, nullptr, 5 * 60 * 1000);
         if (quick(read, &out, 20000) == 0) return {};
+        if (asked == 255)   // no answer in that time: the question is still there
+            return "macOS is asking whether sshd-keygen-wrapper (WSM) may access files on a network volume: your shared folders. "
+                   "Choose Allow there, then open the file again.";
         if (out.find("not permitted") != std::string::npos)
             return "macOS doesn't let WSM use your shared folders. In the Mac, open System Settings > Privacy & Security > "
                    "Files & Folders and turn on Network Volumes for sshd-keygen-wrapper.";

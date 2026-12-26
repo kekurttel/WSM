@@ -359,6 +359,7 @@ case "$cmd" in
     done ;;
   TEST_LINES) printf 'one\r\ntwo\nthree'; exit 7 ;;
   TEST_HANG) echo started; sleep 1000 ;;
+  *TEST_NOPERM_ASKING*) exit 255 ;;   # as when nobody answers macOS in time
   *) printf '%s\n' "$cmd" >> "$d/exec.log" ;;
 esac
 )SH";
@@ -678,6 +679,8 @@ static void test_files(WindowStreamer& s) {
     // macOS refuses the share: it is made to ask, and the app isn't opened with what it can't read.
     write_file(home / "Documents" / "TEST_NOPERM.txt", "x");
     CHECK(s.open_files("com.apple.TextEdit", {home / "Documents" / "TEST_NOPERM.txt"}).find("Network Volumes") != std::string::npos);
+    write_file(home / "Documents" / "TEST_NOPERM_ASKING.txt", "x");
+    CHECK(s.open_files("com.apple.TextEdit", {home / "Documents" / "TEST_NOPERM_ASKING.txt"}).find("Choose Allow") != std::string::npos);
     CHECK(read_file(g_dir / "exec.log").find("-e 'end run' \"$HOME/Linux/Home/Documents/TEST_NOPERM.txt\"") != std::string::npos);
     CHECK(read_file(g_dir / "shell.log").find("open -b com.apple.TextEdit \"$HOME/Linux/Home/Documents/TEST_NOPERM.txt\"") == std::string::npos);
     CHECK(read_file(g_dir / "shell.log").find("Windows") == std::string::npos);
