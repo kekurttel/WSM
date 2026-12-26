@@ -40,6 +40,18 @@ After a finished setup, installer images inside WSM's own `runtime/reims-ctl/ins
 | User service | `/usr/lib/systemd/user/wsm.service` |
 | USB rules | `/usr/lib/udev/rules.d/70-wsm-usb.rules` |
 
+### Choosing which folders macOS sees
+
+By default macOS gets your home folder and the drives mounted under `/run/media`, `/media` and `/mnt`, with write access. To share only some folders, list them in `runtime/config/share-folders.txt` in the WSM folder, one a line:
+
+```
+~/Documents
+~/Downloads
+/mnt/data/Projects
+```
+
+Each appears in `~/Linux` under its own name. The list applies at once; an empty one shares nothing. An empty file `runtime/config/share-off` turns sharing off.
+
 ## Environment variables
 
 | Variable | Effect |

@@ -7,6 +7,7 @@
 #include <cwctype>
 #else
 #include "wsm/paths.hpp"
+#include "wsm/platform/dirs.hpp"
 #include "wsm/share_fs.hpp"
 #endif
 
@@ -351,7 +352,13 @@ using namespace wsm::services::share;
 
 std::shared_ptr<const Shares> shares() {
     // WSM's runtime folder holds the Mac's disk, the share's token and the runtime's passwords.
-    return current({fs::path(wsm::core::resolve_wsm_root()) / "runtime"});
+    const fs::path runtime = fs::path(wsm::core::resolve_wsm_root()) / "runtime";
+    // Which folders macOS sees, when the user chose them. An empty or unreadable list shares nothing.
+    const fs::path list = runtime / "config" / "share-folders.txt";
+    std::error_code ec;
+    const auto kind = fs::symlink_status(list, ec).type();
+    if (kind == fs::file_type::not_found) return current({runtime});
+    return current({runtime}, chosen_folders(wsm::platform::read_text(list.string()), wsm::platform::home_dir()));
 }
 std::vector<std::string> share_names() {
     std::vector<std::string> n;

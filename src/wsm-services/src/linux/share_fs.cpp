@@ -4,6 +4,7 @@
 #include "wsm/platform/system.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -485,18 +486,33 @@ std::vector<fs::path> data_volumes(const std::string& mountinfo, const std::stri
     return out;
 }
 
-std::shared_ptr<const Shares> current(const std::vector<fs::path>& keep_out) {
+std::vector<fs::path> chosen_folders(const std::string& text, const fs::path& home) {
+    std::vector<fs::path> out;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
+        line.erase(0, std::min(line.find_first_not_of(" \t"), line.size()));
+        if (line.empty() || line[0] == '#') continue;
+        if (line == "~") line = home.string();
+        else if (line.rfind("~/", 0) == 0) line = (home / line.substr(2)).string();
+        if (line[0] == '/') out.push_back(fs::path(line).lexically_normal());
+    }
+    return out;
+}
+
+std::shared_ptr<const Shares> current(const std::vector<fs::path>& keep_out, const std::optional<std::vector<fs::path>>& only) {
     using Clock = std::chrono::steady_clock;
     static std::mutex mu;
     static std::shared_ptr<const Shares> last;
     static std::vector<fs::path> last_key;
+    static std::optional<std::vector<fs::path>> last_only;
     static Clock::time_point made;
     const fs::path home = platform::home_dir().lexically_normal();
     std::vector<fs::path> key = keep_out;
     key.push_back(home);
     key.push_back(platform::data_home());
     std::lock_guard<std::mutex> lk(mu);
-    if (last && key == last_key && Clock::now() - made < std::chrono::seconds(2)) return last;
+    if (last && key == last_key && only == last_only && Clock::now() - made < std::chrono::seconds(2)) return last;
 
     // Keys and passwords. A Mac app has the home folder's documents, never these.
     std::vector<fs::path> hidden = keep_out;
@@ -517,6 +533,16 @@ std::shared_ptr<const Shares> current(const std::vector<fs::path>& keep_out) {
                     if (auto rel = below(split(p.string()), split(r.string())); rel && !rel->empty()) s.hidden.push_back(std::move(*rel));
         shares->push_back(std::move(s));
     };
+    if (only) {
+        // The folders the user listed, and nothing else.
+        for (const auto& folder : *only)
+            if (folder != folder.root_path()) add((folder.has_filename() ? folder : folder.parent_path()).filename().string(), folder);
+        last = shares;
+        last_key = std::move(key);
+        last_only = only;
+        made = Clock::now();
+        return last;
+    }
     // A home folder that is "/" or a system one (a service account's) is not shared.
     const Names h = split(resolved(home).string());
     const bool system_home = h.empty() || (h.size() == 1 && h[0] != "root") || h[0] == "usr" || h[0] == "etc" || h[0] == "proc" ||
@@ -532,6 +558,7 @@ std::shared_ptr<const Shares> current(const std::vector<fs::path>& keep_out) {
     }
     last = shares;
     last_key = std::move(key);
+    last_only = only;
     made = Clock::now();
     return last;
 }
