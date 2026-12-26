@@ -634,6 +634,18 @@ void WindowStreamer::sync_guest_keyboard() {
         wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows") << "macOS didn't take the keyboard layout \"" << name << "\"\n";
 }
 
+// The user asked for this app: its windows may show now (also when it was started hidden).
+void WindowStreamer::expect_app(const std::string& app) {
+    desktop_hidden_.store(false);   // desktop mode: a closed desktop window comes back with the app
+    std::lock_guard<std::mutex> lk(mu_);
+    if (hidden_bundle_ == app) hidden_bundle_.clear();
+    bool visible = false;
+    for (const auto& [wid, window] : wins_)
+        if (window.bundle == app || window.owner == app ||
+            (app.find('/') != std::string::npos && guest_app_name(app) == window.owner)) visible = true;
+    if (!visible) pending_launches_[app] = now_ms();
+}
+
 bool WindowStreamer::launch_app(const std::string& app, std::string& err, const std::string& bundle_path) {
     bool has_window = false;
     {
@@ -649,17 +661,7 @@ bool WindowStreamer::launch_app(const std::string& app, std::string& err, const 
         cmd = "xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 || { sudo -n xcodebuild -license accept; sudo -n xcodebuild -runFirstLaunch; } >/dev/null 2>&1; " + cmd;
         timeout_ms = 300000;
     }
-    desktop_hidden_.store(false);   // desktop mode: a closed desktop window comes back with the app
-    {
-        // The user asked for it: its windows may show now (also when it was started hidden).
-        std::lock_guard<std::mutex> lk(mu_);
-        if (hidden_bundle_ == app) hidden_bundle_.clear();
-        bool visible = false;
-        for (const auto& [wid, window] : wins_)
-            if (window.bundle == app || window.owner == app ||
-                (app.find('/') != std::string::npos && guest_app_name(app) == window.owner)) visible = true;
-        if (!visible) pending_launches_[app] = now_ms();
-    }
+    expect_app(app);
     std::string out;
     int rc = quick(cmd, &out, timeout_ms);
     if (rc != 0) {
@@ -821,7 +823,9 @@ std::string WindowStreamer::open_files(const std::string& bundle, const std::vec
     std::string out;
     // Finder: show the items; any other app: open them with it.
     const std::string open = bundle == "com.apple.finder" ? "open -R" : bundle.empty() ? "open" : "open -b " + bundle;
+    if (!bundle.empty()) expect_app(bundle);
     if (quick(open + args, &out, 60000) == 0) return {};
+    { std::lock_guard<std::mutex> lk(mu_); pending_launches_.erase(bundle); }
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     return "macOS couldn't open the file" + (out.empty() ? "." : ": " + out);
 }

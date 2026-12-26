@@ -2824,8 +2824,9 @@ int main() {
 #ifndef _WIN32
         } else if (method == "POST" && path == "/api/apps/open-files") {
             // Body: an app's id, then the full path of each file, one a line (the file manager's
-            // "Open with", after it launched the app). macOS may still have to start, or to ask the
-            // user something: the answer is a job, which GET tells the end of.
+            // "Open with"). Starts macOS if need be. The app isn't launched first: it would show
+            // an empty document or its file chooser too. macOS may also ask the user something:
+            // the answer is a job, which GET tells the end of.
             std::istringstream lines(extract_http_body(req));
             std::string id, line;
             std::getline(lines, id);
@@ -2844,9 +2845,17 @@ int main() {
                     job = ++last_file_open;
                     file_opens[job] = std::nullopt;
                 }
-                std::thread([&streamer, &file_opens_mu, &file_opens, job, id = info.id, files] {
-                    for (int i = 0; i < 600 && !streamer.watching(); ++i) sleep_ms(1000);
-                    const std::string problem = streamer.watching() ? streamer.open_files(id, files) : "macOS didn't start in time to open the file.";
+                std::thread([&runtime, &streamer, &file_opens_mu, &file_opens, job, id = info.id, files] {
+                    std::string problem;
+                    const bool was_running = runtime.status().state == wsm::runtime::RtState::Running;
+                    if (runtime.ensure_running(problem)) {
+                        problem.clear();
+                        if (!was_running || !streamer.watching()) streamer.kick();
+                        for (int i = 0; i < 600 && !streamer.watching(); ++i) sleep_ms(500);
+                        problem = streamer.watching() ? streamer.open_files(id, files) : "macOS didn't start in time to open the file.";
+                    } else if (problem.empty()) {
+                        problem = "macOS didn't start.";
+                    }
                     std::lock_guard<std::mutex> lk(file_opens_mu);
                     file_opens[job] = problem;
                     while (file_opens.size() > 50) file_opens.erase(file_opens.begin());   // nobody asked about those

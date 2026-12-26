@@ -334,6 +334,7 @@ private:
     std::string host_keyboard_;
     std::mutex keyboard_sync_mu_;   // one change at a time
     void sync_guest_keyboard();
+    void expect_app(const std::string& app);
 #ifndef _WIN32
     std::string shared_file_problem(const std::string& file);   // "" = macOS reads it
 #endif
