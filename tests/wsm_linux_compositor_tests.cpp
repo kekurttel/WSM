@@ -118,10 +118,12 @@ int main() {
     // Fullscreen and back: the frame is fitted, the size returns.
     c.set_fullscreen(1, true);
     CHECK(until([&] { return size_is(1, 1280, 800) && action == static_cast<int>(proto::WindowActionKind::Maximize); }));
-    NestedDesktop::sleep_ms(200);
-    const Box full = find_colour(desktop, kApp & 0xffffff);
     // This weston leaves a fullscreen window where it was, so part of it is off the screen's edge.
-    CHECK((full.h() >= 798 || full.y1 == 799) && (std::abs(full.w() - 500 * 800 / 350) <= 3 || full.x1 == 1279));
+    Box full;
+    CHECK(until([&] {
+        full = find_colour(desktop, kApp & 0xffffff);
+        return (full.h() >= 798 || full.y1 == 799) && (std::abs(full.w() - 500 * 800 / 350) <= 3 || full.x1 == 1279);
+    }));
     CHECK(full.w() > 510 || full.h() > 360);
     c.set_fullscreen(1, false);
     CHECK(until([&] { return size_is(1, 500, 350) && action == static_cast<int>(proto::WindowActionKind::Restore); }));
