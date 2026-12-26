@@ -632,6 +632,7 @@ void X11Backend::handle(const xcb_generic_event_t* e) {
                             static_cast<uint32_t>(s->latchedGroup), s->lockedGroup);
         else
             load_keymap();
+        engine_.keyboard_layout(keys_.layout_name());
         return;
     }
     auto changed = [&](xcb_window_t id) { if (Window* w = of(id)) native(*w)->dirty = true; };

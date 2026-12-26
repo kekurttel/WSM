@@ -211,6 +211,12 @@ uint32_t KeyMapper::vk(uint32_t evdev) const {
     return letter;
 }
 
+std::string KeyMapper::layout_name() const {
+    if (!state_) return {};
+    const char* name = xkb_keymap_layout_get_name(keymap_, xkb_state_serialize_layout(state_, XKB_STATE_LAYOUT_EFFECTIVE));
+    return name ? name : "";
+}
+
 bool KeyMapper::repeats(uint32_t evdev) const {
     return !keymap_ || xkb_keymap_key_repeats(keymap_, evdev + 8) != 0;
 }

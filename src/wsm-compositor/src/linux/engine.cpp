@@ -253,15 +253,13 @@ void Engine::loop() {
     // Stopped, or the desktop went away: that takes the windows with it.
     const uint64_t had_focus = focused_ ? focused_ : lost_focus_;
     if (!quit_.load() && had_focus && callbacks_.on_focus_lost) callbacks_.on_focus_lost(had_focus);
-    {
+    for (auto& [id, w] : windows_) if (w->menu) backend_->destroy(*w);   // popups before their parents
+    for (auto& [id, w] : windows_) if (!w->menu) backend_->destroy(*w);
+    {   // After destroy(), as in remove().
         std::lock_guard<std::mutex> lock(published_mu_);
         published_.clear();
     }
-    for (auto& [id, w] : windows_) if (w->menu) backend_->destroy(*w);   // popups before their parents
-    for (auto& [id, w] : windows_) {
-        if (!w->menu) backend_->destroy(*w);
-        w->frames->close();
-    }
+    for (auto& [id, w] : windows_) w->frames->close();
     windows_.clear();
     backend_.reset();
     {
@@ -479,10 +477,6 @@ void Engine::shown(Window& w) {
 void Engine::remove(uint64_t id) {
     Window* w = find(id);
     if (!w) return;
-    {
-        std::lock_guard<std::mutex> lock(published_mu_);
-        published_.erase(id);
-    }
     // A menu that closes under a held button takes the release with it: tell the runtime now,
     // through the window behind, or macOS would keep the button down.
     if (buttons_ && button_window_ == id) {
@@ -498,6 +492,10 @@ void Engine::remove(uint64_t id) {
     const bool menu = w->menu;
     release_menus_of(id);
     backend_->destroy(*w);
+    {   // After destroy(), which takes the focus from the window and publishes that.
+        std::lock_guard<std::mutex> lock(published_mu_);
+        published_.erase(id);
+    }
     w->frames->close();
     windows_.erase(id);
     if (focused_ == id) {
@@ -735,6 +733,12 @@ void Engine::key(uint32_t evdev, uint32_t code, bool pressed, bool repeat) {
         if (consume) return;
     }
     send_key(*w, code, pressed, repeat);
+}
+
+void Engine::keyboard_layout(const std::string& name) {
+    if (name.empty() || name == keyboard_layout_) return;
+    keyboard_layout_ = name;
+    if (callbacks_.on_keyboard_layout) callbacks_.on_keyboard_layout(name);
 }
 
 void Engine::release_keys() {

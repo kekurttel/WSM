@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,13 @@ struct Share {
 using Shares = std::vector<Share>;
 
 // The home folder as "Home", then the mounted data volumes. `keep_out`: more folders never to
-// share (WSM's runtime). Kept for two seconds, so each request may ask.
-std::shared_ptr<const Shares> current(const std::vector<std::filesystem::path>& keep_out);
+// share (WSM's runtime). With `only`, just those folders, each under its own name. Kept for two
+// seconds, so each request may ask.
+std::shared_ptr<const Shares> current(const std::vector<std::filesystem::path>& keep_out,
+                                      const std::optional<std::vector<std::filesystem::path>>& only = std::nullopt);
+
+// The folders of runtime/config/share-folders.txt: one a line, full or from "~/"; "#" starts a comment.
+std::vector<std::filesystem::path> chosen_folders(const std::string& text, const std::filesystem::path& home);
 
 // The mount points of data volumes in the text of /proc/self/mountinfo: /run/media/<user>/*,
 // /media/*, /media/<user>/* and /mnt/*, without network drives and without the running system's own

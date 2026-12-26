@@ -289,6 +289,27 @@ void linux_tests(const fs::path& outside) {
     write(near / "f", "x");
     check(webdav_guest_path(near / "f").empty(), "a folder whose name starts like the home folder's isn't in it");
 
+    // ---- only the folders the user chose
+    {
+        using wsm::services::share::chosen_folders;
+        const auto chosen = chosen_folders("# mine\n~/Documents\r\n\n  /srv/x/  \nrelative\n", home);
+        check(chosen.size() == 2 && chosen[0] == home / "Documents" && chosen[1] == fs::path("/srv/x/"), "the list of chosen folders");
+        const fs::path list = home / ".local/share/wsm/runtime/config/share-folders.txt";
+        write(list, "~/Documents/\n");
+        const std::string top = body_of(ask("PROPFIND", root, d1));
+        check(lists(top, "Documents") && !lists(top, "Home"), "only the chosen folder is listed");
+        check(code(ask("GET", root + "Documents/x%20y.txt")) == 200, "a file in a chosen folder");
+        check(code(ask("GET", h + "/Documents/x%20y.txt")) == 404 && code(ask("GET", root + "Documents/../.ssh/id")) != 200,
+              "nothing outside the chosen folders");
+        check(webdav_guest_path(home / "Documents" / "x y.txt") == "/Documents/x y.txt" && webdav_guest_path(home).empty(),
+              "guest path in a chosen folder");
+        write(list, "");
+        check(!lists(body_of(ask("PROPFIND", root, d1)), "Documents") && code(ask("GET", root + "Documents/x%20y.txt")) == 404,
+              "an empty list shares nothing");
+        fs::remove(list);
+        check(lists(body_of(ask("PROPFIND", root, d1)), "Home"), "without a list the home folder is shared");
+    }
+
     // ---- which drives are shared
     const std::string mounts =
         "30 1 0:27 /@ / rw - btrfs /dev/nvme0n1p5 rw\n"

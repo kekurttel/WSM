@@ -49,6 +49,8 @@ struct InputCallbacks {
     // Keyboard focus left the app windows for a Windows window (Start menu, Alt+Tab, Win+Shift+S
     // ...). Keys and buttons still held go up there, so the runtime never sees them released.
     std::function<void(uint64_t window_id)> on_focus_lost;
+    // Linux: the keyboard layout an app window is typed into with, by its xkb name; again whenever it changes.
+    std::function<void(const std::string& name)> on_keyboard_layout;
 };
 
 // Translates a Windows VK code to a macOS Carbon/CGKeyCode virtual keycode

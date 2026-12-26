@@ -86,27 +86,36 @@ int install(const std::string& given) {
     return client::json_true(st.body, "ok") ? 0 : fail(reason(st, "The app couldn't be installed."));
 }
 
-int open_app(const std::string& id, const std::vector<std::string>& files) {
+int launch(const std::string& id) {
     // The user just clicked: the desktop's token lets the service bring the app's window to the front.
     std::string token = platform::env("XDG_ACTIVATION_TOKEN");
     if (token.empty()) token = platform::env("DESKTOP_STARTUP_ID");
     const bool sane = !token.empty() && token.size() < 512 && std::all_of(token.begin(), token.end(), [](unsigned char c) { return c > 32 && c < 127; });
     const auto a = client::request("POST", "/api/apps/launch", id, 10 * 60 * 1000, sane ? "X-WSM-Activation: " + token + "\r\n" : "");
     if (!a) return fail("The macOS runtime didn't respond. Open WSM to see what's wrong.");
-    if (refused(a)) return fail(reason(a, "The app couldn't be opened."));
+    return refused(a) ? fail(reason(a, "The app couldn't be opened.")) : 0;
+}
 
+int open_app(const std::string& id, const std::vector<std::string>& files) {
+    if (files.empty()) return launch(id);
     std::string list = id;
-    size_t count = 0;
     for (const auto& f : files) {
         std::error_code ec;
         const fs::path file = fs::absolute(f, ec);
         if (ec || !fs::exists(file, ec) || file.string().find('\n') != std::string::npos) return fail("This file couldn't be found: " + f);
         list += "\n" + file.string();
-        ++count;
     }
-    if (!count) return 0;
-    const auto opened = client::request("POST", "/api/apps/open-files", list, 60000);
-    return refused(opened) ? fail(reason(opened, "WSM couldn't open the file in the app. Drop it on the app's window instead.")) : 0;
+    const char* const failed = "WSM couldn't open the file in the app. Open it from Finder instead.";
+    const auto started = client::request("POST", "/api/apps/open-files", list, 60000);
+    if (refused(started)) return fail(reason(started, failed));
+    const std::string job = "/api/apps/open-files?job=" + std::to_string(static_cast<uint64_t>(client::json_number(started.body, "job")));
+    for (int silent = 0;;) {   // macOS may be starting, or asking the user whether WSM may use the shared folders
+        platform::sleep_ms(300);
+        const auto st = client::request("GET", job);
+        silent = st ? 0 : silent + 1;
+        if (silent > 20) return fail("WSM's service stopped while it opened the file.");
+        if (st && !client::json_true(st.body, "running")) return refused(st) ? fail(reason(st, failed)) : 0;
+    }
 }
 
 } // namespace

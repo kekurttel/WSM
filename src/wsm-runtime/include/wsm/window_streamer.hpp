@@ -69,6 +69,8 @@ public:
     // set_guest_clipboard puts Windows' clipboard text on the Mac pasteboard.
     void set_on_guest_clipboard(std::function<void(const std::string&)> f) { on_guest_clipboard_ = std::move(f); }
     void set_guest_clipboard(const std::string& text);
+    // The PC's keyboard layout by its xkb name: macOS gets the same one (host_keyboard.hpp).
+    void set_host_keyboard(const std::string& name);
     // The Windows drives in macOS at ~/Windows (WebDavServer's URL; on a Linux host the user's home
     // folder and drives, at ~/Linux); mounted each time the runtime
     // comes up, unmounted when switched off. Safe to call any time.
@@ -202,6 +204,13 @@ public:
     // shared Windows drive are opened in place (~/Windows/C/...), so saving writes the Windows
     // file; anything else (network shares, sharing off) is copied to ~/Downloads first.
     void open_dropped_files(uint64_t host_window_id, const std::vector<std::filesystem::path>& paths);
+#ifndef _WIN32
+    // Files of this PC in a Mac app (dropped on its window, or the file manager's "Open with"). In
+    // place where macOS sees them, so saving writes this PC's file; others as a locked copy in
+    // ~/FromLinux. "" = opened, else what to tell the user. Waits while macOS asks the user whether
+    // WSM may use the shared folders, which it does once: not for the thread that serves requests.
+    std::string open_files(const std::string& bundle, const std::vector<std::filesystem::path>& paths);
+#endif
     // Files dropped on the GPU desktop's window, which is the engine's own (Linux): copied to
     // ~/FromLinux in macOS and shown in Finder; disk images and packages open.
     void drop_on_desktop(std::vector<std::filesystem::path> paths);
@@ -321,6 +330,14 @@ private:
     bool share_on_ = false;
     std::mutex clip_mu_;
     std::string last_clip_;
+    std::mutex keyboard_mu_;
+    std::string host_keyboard_;
+    std::mutex keyboard_sync_mu_;   // one change at a time
+    void sync_guest_keyboard();
+    void expect_app(const std::string& app);
+#ifndef _WIN32
+    std::string shared_file_problem(const std::string& file);   // "" = macOS reads it
+#endif
     std::mutex sh_mu_;
 #ifdef _WIN32
     void* sh_proc_ = nullptr;   // persistent ssh + zsh -s

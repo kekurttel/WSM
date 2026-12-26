@@ -177,6 +177,7 @@ public:
     void pointer_frame();
     void key_enter(wl_surface* surface, const std::vector<uint32_t>& keys);
     void key_leave();
+    void layout_known() { engine_.keyboard_layout(keys_.layout_name()); }
     void key(uint32_t serial, uint32_t code, bool pressed);
     void drag_enter(uint32_t serial, wl_surface* surface, wl_data_offer* offer);
     void drag_leave();
@@ -424,6 +425,7 @@ const wl_keyboard_listener kKeyboard = {
     },
     [](void* d, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
         of(d).keys_.modifiers(depressed, latched, locked, 0, 0, group);
+        of(d).layout_known();
     },
     [](void* d, wl_keyboard*, int32_t rate, int32_t delay) { of(d).repeat_rate_ = rate; of(d).repeat_delay_ = delay; },
 };
